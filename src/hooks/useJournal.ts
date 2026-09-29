@@ -129,6 +129,27 @@ const useJournal = (today: string = toKey()) => {
         [day, today],
     );
 
+    /**
+     * Bumped when something other than the journal wrote to the database,
+     * like an automatic entry.
+     */
+    const [outside, setOutside] = useState(0);
+    const seen = useRef(0);
+
+    const refresh = useCallback(() => setOutside((count) => count + 1), []);
+
+    // read again once nothing is halfway: a mode holds the place of the entry
+    // it works on, which a new entry would move, and the selected entry stays
+    // selected wherever it now is
+    useEffect(() => {
+        if (outside === seen.current || mode.kind !== 'normal') {
+            return;
+        }
+
+        seen.current = outside;
+        reload(entries[index]?.id);
+    }, [outside, mode.kind, reload, entries, index]);
+
     const record = useCallback(
         (change: Change, select?: number) => {
             history.current = [...history.current, change].slice(-HISTORY);
@@ -369,6 +390,7 @@ const useJournal = (today: string = toKey()) => {
         state,
         dispatch,
         revision,
+        refresh,
         open,
         go,
         submit,

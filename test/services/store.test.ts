@@ -8,6 +8,9 @@ import {
     activity,
     add,
     asked,
+    atomically,
+    automatic,
+    automaticMentioning,
     close,
     days,
     get,
@@ -15,6 +18,7 @@ import {
     load,
     loadSettings,
     looked,
+    mentioning,
     move,
     openTodos,
     path,
@@ -22,14 +26,29 @@ import {
     remove,
     restore,
     saveActivity,
+    saveAutomatic,
     saveLook,
     saveSetting,
     saveTitle,
     search,
     topics,
     titles,
+    unused,
     update,
+    use,
+    usedIn,
 } from '#/services/store';
+
+const doing = (id: string, at: string, kind: 'opened' | 'committed' = 'committed') => ({
+    id,
+    at,
+    kind,
+    key: 'sovrin/sonotas#12',
+    reference: 'legacy#12',
+    title: 'Fix login',
+});
+
+const ids = (kept: {scope: string; id: string}[]) => kept.map(({scope, id}) => `${scope} ${id}`);
 
 describe('store', () => {
     let root: string;
@@ -443,7 +462,7 @@ describe('store', () => {
     it('records how far the schema has migrated', () => {
         const db = new DatabaseSync(path(), {readOnly: true});
 
-        assert.deepEqual({...db.prepare('PRAGMA user_version').get()}, {user_version: 14});
+        assert.deepEqual({...db.prepare('PRAGMA user_version').get()}, {user_version: 15});
         db.close();
     });
 
@@ -620,5 +639,244 @@ describe('store', () => {
 
         close();
         process.env.CODICITAS_DIR = root;
+    });
+
+    describe('what was done, as it goes into entries', () => {
+        const DAY = '2026-09-29';
+
+        before(() => {
+            close();
+
+            const own = join(root, 'automatic');
+
+            process.env.CODICITAS_DIR = own;
+            mkdirSync(own);
+        });
+
+        after(() => {
+            close();
+            process.env.CODICITAS_DIR = root;
+        });
+
+        it('tells what went into no entry yet, in the order it was done', () => {
+            saveActivity('github.com', [
+                doing('b', '2026-09-29T09:00:00.000Z'),
+                doing('a', '2026-09-29T08:00:00.000Z', 'opened'),
+            ]);
+            saveActivity('jira', [doing('a', '2026-09-29T09:00:00.000Z')]);
+
+            assert.deepEqual(ids(unused()), ['github.com a', 'github.com b', 'jira a']);
+            assert.deepEqual(unused()[0], {
+                ...doing('a', '2026-09-29T08:00:00.000Z', 'opened'),
+                scope: 'github.com',
+            });
+        });
+
+        it('uses things by scope and id, into an entry or left out, and never again', () => {
+            const entry = add(DAY, {time: '09:00', tag: 'note', text: 'pushed to legacy#12'});
+
+            use([{scope: 'github.com', id: 'b'}], entry);
+            use([{scope: 'jira', id: 'a'}]);
+
+            assert.deepEqual(ids(unused()), ['github.com a']);
+            assert.deepEqual(ids(usedIn(entry)), ['github.com b']);
+            assert.deepEqual(usedIn(entry + 1), []);
+
+            // found again, it is kept as it was, used
+            assert.equal(saveActivity('github.com', [doing('b', '2026-09-29T09:00:00.000Z')]), 0);
+            assert.deepEqual(ids(unused()), ['github.com a']);
+
+            use([{scope: 'github.com', id: 'a'}], entry);
+
+            assert.deepEqual(unused(), []);
+            assert.deepEqual(ids(usedIn(entry)), ['github.com a', 'github.com b']);
+            // an id under another scope is another thing
+            assert.deepEqual(ids(activity('2026-09-29T00:00:00.000Z')), [
+                'github.com a',
+                'github.com b',
+                'jira a',
+            ]);
+        });
+
+        it('keeps what codi wrote for a piece of work on a day, under the work first written for', () => {
+            const entry = add(DAY, {time: '10:00', tag: 'note', text: 'opened legacy#12'});
+
+            assert.equal(automatic(DAY, 'legacy#12'), undefined);
+
+            saveAutomatic(entry, DAY, 'legacy#12', {
+                tag: 'note',
+                text: 'opened legacy#12',
+                time: '10:00',
+            });
+            assert.deepEqual(automatic(DAY, 'legacy#12'), {
+                id: entry,
+                day: DAY,
+                work: 'legacy#12',
+                tag: 'note',
+                text: 'opened legacy#12',
+                time: '10:00',
+            });
+
+            // grown under another name, it is still known by the first
+            saveAutomatic(entry, DAY, 'ACME-1', {
+                tag: 'done',
+                text: 'merged legacy#12 for ACME-1',
+                time: '11:00',
+            });
+            assert.deepEqual(automatic(DAY, 'legacy#12'), {
+                id: entry,
+                day: DAY,
+                work: 'legacy#12',
+                tag: 'done',
+                text: 'merged legacy#12 for ACME-1',
+                time: '11:00',
+            });
+            assert.equal(automatic(DAY, 'ACME-1'), undefined);
+            assert.equal(automatic('2026-09-28', 'legacy#12'), undefined);
+            assert.equal(automatic(DAY, 'legacy#13'), undefined);
+        });
+
+        it("finds codi's own entry that mentions some work, while it is as codi wrote it", () => {
+            const LATER = '2026-09-30';
+            const written = {tag: 'note' as const, text: 'opened legacy#12', time: '09:00'};
+            const own = add(LATER, written);
+            const hand = add(LATER, {time: '08:00', tag: 'note', text: 'ACME-1 by hand'});
+
+            saveAutomatic(own, LATER, 'legacy#12', written);
+
+            const found = {id: own, day: LATER, work: 'legacy#12', ...written};
+
+            assert.deepEqual(automaticMentioning(LATER, ['LEGACY#12']), found);
+            assert.deepEqual(automaticMentioning(LATER, ['ACME-1', 'legacy#12']), found);
+            // one you wrote is not codi's
+            assert.equal(automaticMentioning(LATER, ['ACME-1']), undefined);
+            assert.equal(automaticMentioning(LATER, []), undefined);
+            assert.equal(automaticMentioning(DAY, ['legacy#12']), undefined);
+            // codi's, as it wrote it, is not one of yours
+            assert.deepEqual(mentioning(LATER, ['ACME-1', 'legacy#12']), [hand]);
+
+            const edits: [string, () => void][] = [
+                ['text', () => update(own, {...written, text: 'opened legacy#12 at last'})],
+                ['tag', () => update(own, {...written, tag: 'todo'})],
+                ['time', () => update(own, {...written, time: '09:01'})],
+                ['day', () => move(own, '2026-10-01')],
+            ];
+
+            for (const [name, edit] of edits) {
+                edit();
+                assert.equal(automaticMentioning(LATER, ['legacy#12']), undefined, name);
+                assert.equal(automaticMentioning('2026-10-01', ['legacy#12']), undefined, name);
+                // and back as codi wrote it, found again
+                move(own, LATER);
+                update(own, written);
+                assert.deepEqual(automaticMentioning(LATER, ['legacy#12']), found, name);
+            }
+
+            remove(own);
+            remove(hand);
+        });
+
+        it('finds the entries of a day that mention a topic, in any case, leaving code out', () => {
+            const ticket = add(DAY, {
+                time: '12:00',
+                tag: 'todo',
+                text: 'ask about ACME-4217 and #login',
+            });
+
+            add(DAY, {time: '12:30', tag: 'note', text: 'the `ACME-4217` constant'});
+            add('2026-09-28', {time: '12:00', tag: 'note', text: 'ACME-4217 yesterday'});
+            add(DAY, {time: '13:00', tag: 'note', text: 'with @acme-4217'});
+
+            assert.deepEqual(mentioning(DAY, ['acme-4217']), [ticket]);
+            assert.deepEqual(mentioning(DAY, ['#LOGIN', 'nothing']), [ticket]);
+            assert.deepEqual(mentioning(DAY, ['ACME-4217', '#login']), [ticket]);
+            assert.deepEqual(mentioning(DAY, ['ACME-4218']), []);
+            assert.deepEqual(mentioning(DAY, []), []);
+            assert.deepEqual(mentioning('2026-09-27', ['ACME-4217']), []);
+        });
+
+        it('writes all at once, or nothing where it throws', () => {
+            const earlier = load(DAY);
+            let lost: number;
+
+            assert.equal(
+                atomically(() => add(DAY, {time: '14:00', tag: 'note', text: 'kept'})) > 0,
+                true,
+            );
+            assert.throws(
+                () =>
+                    atomically(() => {
+                        lost = add(DAY, {time: '15:00', tag: 'note', text: 'lost ACME-9'});
+
+                        saveAutomatic(lost, DAY, 'ACME-9', {
+                            tag: 'note',
+                            text: 'lost ACME-9',
+                            time: '15:00',
+                        });
+                        use([{scope: 'jira', id: 'a'}], lost);
+                        throw new Error('halfway');
+                    }),
+                /halfway/,
+            );
+
+            assert.deepEqual(
+                load(DAY).map(({text}) => text),
+                [...earlier.map(({text}) => text), 'kept'],
+            );
+            assert.equal(automatic(DAY, 'ACME-9'), undefined);
+            assert.deepEqual(mentioning(DAY, ['ACME-9']), []);
+            assert.deepEqual(usedIn(lost), []);
+            // and the next write goes through, no transaction left open
+            add(DAY, {time: '16:00', tag: 'note', text: 'after'});
+            close();
+            assert.equal(load(DAY).at(-1).text, 'after');
+        });
+
+        it('tells why it could not write, even where rolling back fails too', () => {
+            const count = load(DAY).length;
+
+            assert.throws(
+                () =>
+                    atomically(() => {
+                        add(DAY, {time: '15:30', tag: 'note', text: 'lost with the connection'});
+                        // gone with what was begun, so there is nothing to roll back
+                        close();
+                        throw new Error('the reason');
+                    }),
+                /the reason/,
+            );
+            assert.equal(load(DAY).length, count);
+            assert.equal(
+                atomically(() => add(DAY, {time: '15:45', tag: 'note', text: 'next'})) > 0,
+                true,
+            );
+            assert.equal(load(DAY).length, count + 1);
+        });
+
+        it('leaves what went into an entry used once the entry is deleted, and forgets writing it', () => {
+            const entry = add(DAY, {time: '17:00', tag: 'note', text: 'pushed to legacy#12'});
+
+            saveActivity('github.com', [doing('c', '2026-09-29T17:00:00.000Z')]);
+            use([{scope: 'github.com', id: 'c'}], entry);
+            saveAutomatic(entry, DAY, 'legacy#13', {
+                tag: 'note',
+                text: 'pushed to legacy#12',
+                time: '17:00',
+            });
+
+            remove(entry);
+
+            assert.deepEqual(usedIn(entry), []);
+            assert.deepEqual(unused(), []);
+            assert.equal(automatic(DAY, 'legacy#13'), undefined);
+
+            const db = new DatabaseSync(path(), {readOnly: true});
+
+            assert.deepEqual(
+                {...db.prepare("SELECT used, entry_id FROM activity WHERE id = 'c'").get()},
+                {used: 1, entry_id: null},
+            );
+            db.close();
+        });
     });
 });

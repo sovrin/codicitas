@@ -1,7 +1,16 @@
 import {definer} from '#/services/definition';
 import {isTicket} from '#/services/references';
 import {masked, toKey} from '#/utils';
-import {type Activity, type Answer, type Check, type Module, Refused, type Settled} from './module';
+import {
+    type Activity,
+    type Answer,
+    type Check,
+    type Doing,
+    type Module,
+    Refused,
+    type Said,
+    type Settled,
+} from './module';
 import {template} from './templates';
 
 /**
@@ -410,6 +419,31 @@ export const activity = async (
     return issues.flatMap((issue) => doneTo(issue, me));
 };
 
+const MOVES = new Set<Doing>(['moved', 'done', 'dropped']);
+
+/**
+ * What was done to a ticket: written up, moved on to where it went last, or
+ * both. Done once that last move finished it, blocked while it went to a
+ * status that says so, as the usual workflows name theirs.
+ *
+ * @param reference
+ * @param done
+ */
+export const said = (reference: string, done: Activity[]): Said => {
+    const move = done.findLast(({kind}) => MOVES.has(kind));
+    const to = move?.detail ?? 'another status';
+    const text = done.some(({kind}) => kind === 'opened')
+        ? move
+            ? `wrote up ${reference} and moved it to ${to}`
+            : `wrote up ${reference}`
+        : `moved ${reference} to ${to}`;
+
+    return {
+        text,
+        tag: move && /block/i.test(to) ? 'blocked' : move?.kind === 'done' ? 'done' : 'note',
+    };
+};
+
 /**
  * An open ticket is looked at again after a day, one that is done after a
  * week. A title kept from before tickets had a status is asked for again at
@@ -518,6 +552,7 @@ const jira: Module<JiraSettings> = {
     fresh,
     // done tickets fade, dropped ones are struck through as well
     settled: (status) => SETTLED[status],
+    said,
     connect: ({jiraSite, jiraEmail, jiraToken}, env) => {
         const found = jiraOf({site: jiraSite, email: jiraEmail, token: jiraToken}, env);
 

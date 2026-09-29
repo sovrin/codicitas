@@ -1,5 +1,5 @@
 import {definer} from '#/services/definition';
-import {isNumbered} from '#/services/references';
+import {isNumbered, isTicket, topicsIn} from '#/services/references';
 import {masked} from '#/utils';
 import {
     type Activity,
@@ -9,6 +9,7 @@ import {
     type Doing,
     type Module,
     Refused,
+    type Said,
     type Settled,
 } from './module';
 import {template} from './templates';
@@ -618,6 +619,58 @@ export const activity = async (
     return [...found.values()];
 };
 
+/**
+ * How a review is said. Commented is the review GitHub counts every answer
+ * in a thread as, so it says no more than reviewed.
+ */
+const REVIEWED: Record<string, string> = {
+    approved: 'approved',
+    'changes requested': 'asked for changes on',
+};
+
+const commits = (count: number): string => (count === 1 ? 'a commit' : `${count} commits`);
+
+/**
+ * What was done to a pull request, said once, by what counts most: merged
+ * over closed over opened over pushed to, and a review only when nothing of
+ * the account's own was done to it - or the account approved and merged it.
+ * Merged is done, and so is a review, which is all there is to do to someone
+ * else's pull request.
+ *
+ * @param reference
+ * @param done
+ */
+export const said = (reference: string, done: Activity[]): Said => {
+    const has = (kind: Doing) => done.some((one) => one.kind === kind);
+    const review = done.findLast(({kind}) => kind === 'reviewed');
+    const reviewed = review && (REVIEWED[review.detail] ?? 'reviewed');
+    const pushed = done.filter(({kind}) => kind === 'committed').length;
+
+    if (has('done')) {
+        return {
+            text:
+                reviewed === 'approved'
+                    ? `approved and merged ${reference}`
+                    : `merged ${reference}`,
+            tag: 'done',
+        };
+    }
+
+    if (has('dropped')) {
+        return {text: `closed ${reference} without merging`, tag: 'note'};
+    }
+
+    if (has('opened')) {
+        return {text: `opened ${reference}`, tag: 'note'};
+    }
+
+    if (pushed > 0) {
+        return {text: `pushed ${commits(pushed)} to ${reference}`, tag: 'note'};
+    }
+
+    return {text: `${reviewed ?? 'worked on'} ${reference}`, tag: reviewed ? 'done' : 'note'};
+};
+
 const MINUTE = 60_000;
 
 /**
@@ -843,6 +896,9 @@ const github: Module<GitHubSettings> = {
     badge: (status, {githubBadges}) => (githubBadges ? BADGES[status] : undefined),
     titles: ({githubTitles}) => githubTitles,
     settled: (status) => SETTLED[status],
+    said,
+    // a pull request that names a ticket in its title is part of that work
+    workOf: ({reference, title}) => topicsIn(title).find(isTicket) ?? reference,
 };
 
 export default github;

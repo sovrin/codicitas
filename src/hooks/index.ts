@@ -1,3 +1,4 @@
+export {default as useAutomatic} from './useAutomatic';
 export {default as useJournal} from './useJournal';
 export {default as useMentions} from './useMentions';
 export {default as useNow} from './useNow';

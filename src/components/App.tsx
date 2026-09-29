@@ -1,5 +1,13 @@
 import React, {useCallback} from 'react';
-import {ModulesContext, TintContext, useJournal, useModules, useNow, useSettings} from '#/hooks';
+import {
+    ModulesContext,
+    TintContext,
+    useAutomatic,
+    useJournal,
+    useModules,
+    useNow,
+    useSettings,
+} from '#/hooks';
 import type {Journal as State} from '#/hooks/useJournal';
 import type {Change} from '#/hooks/useModules';
 import type {Preferences} from '#/hooks/useSettings';
@@ -48,6 +56,16 @@ const changed = ({name, noun}: Module, changes: Change[]): string => {
     return restatus && status ? `${key} is now ${status}` : `${key} was retitled`;
 };
 
+/**
+ * What the status row says when codi wrote down what you did.
+ *
+ * @param count how many entries were written or grown
+ */
+const written = (count: number): string =>
+    count === 1
+        ? 'Wrote down what you did in an entry'
+        : `Wrote down what you did in ${count} entries`;
+
 type Props = {
     /**
      * Pins today, for tests; otherwise it follows the clock.
@@ -71,7 +89,7 @@ const App = ({today, tint}: Props) => {
     const now = useNow();
     const journal = useJournal(today ?? toKey(now));
     const preferences = useSettings();
-    const {dispatch} = journal;
+    const {dispatch, refresh} = journal;
     const {sound} = preferences.settings;
     const modules = useModules(
         preferences.settings,
@@ -86,6 +104,18 @@ const App = ({today, tint}: Props) => {
                 }
             },
             [dispatch, sound],
+        ),
+    );
+    useAutomatic(
+        preferences.settings,
+        now,
+        journal.state.mode.kind !== 'normal',
+        useCallback(
+            (count) => {
+                refresh();
+                dispatch({type: 'notice', text: written(count)});
+            },
+            [refresh, dispatch],
         ),
     );
     const Current = VIEWS[journal.state.view];

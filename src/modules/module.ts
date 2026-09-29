@@ -89,6 +89,19 @@ export type Activity = {
 };
 
 /**
+ * What was done to one reference, said for an entry, and the tag it calls
+ * for: done once something finished it, blocked while it is held up, a note
+ * while it goes on.
+ */
+export type Said = {
+    /**
+     * A few words that start with what was done, like "merged legacy#12".
+     */
+    text: string;
+    tag: 'done' | 'blocked' | 'note';
+};
+
+/**
  * A module set up and ready to be asked.
  */
 export type Source = {
@@ -211,4 +224,18 @@ export type Module<S = Record<string, unknown>> = {
      * merging. Either steps back, so what is still open stands out.
      */
     settled?: (status: string) => Settled | undefined;
+    /**
+     * What was done to one of its references, in words, for an automatic
+     * entry; needed to write one from what it found the account did.
+     *
+     * @param reference as the journal writes it
+     * @param done in the order it was done
+     */
+    said?: (reference: string, done: Activity[]) => Said;
+    /**
+     * What piece of work a thing done belongs to, as the journal writes it,
+     * like the ticket a pull request's title names; its reference when
+     * missing.
+     */
+    workOf?: (done: Activity) => string;
 };

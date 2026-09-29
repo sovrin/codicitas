@@ -45,7 +45,8 @@ type Core = {
      */
     sound: boolean;
     /**
-     * Whether what you do in Jira and GitHub is kept, for automatic entries.
+     * Whether what you do in Jira and GitHub is kept and written down as
+     * entries.
      */
     activity: boolean;
 };
@@ -148,9 +149,9 @@ export const GENERAL: Definition<Settings>[] = [
     }),
     define({
         id: 'activity',
-        label: 'Keep activity',
+        label: 'Automatic entries',
         description:
-            "While codi is open, looks every few minutes at what you do in Jira and GitHub - pull requests opened, reviewed and merged, the commits on them, tickets moved on - and keeps a record of it beside the journal's entries.",
+            'While codi is open, looks every few minutes at what you do in Jira and GitHub - pull requests opened, reviewed and merged, the commits on them, tickets moved on - and writes it down, one entry for each piece of work once it is finished or has gone quiet for half an hour. What you wrote yourself about the same work wins.',
         values: [false, true],
         format: (on) => (on ? 'on' : 'off'),
     }),
