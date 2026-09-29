@@ -20,6 +20,23 @@ export type Outcome = {
     result: 'done' | 'refused' | 'unreachable' | 'dropped';
     found: number;
     missing: number;
+    /**
+     * References that were known and now come back different, by key.
+     */
+    changed: Change[];
+};
+
+/**
+ * A known reference whose title or status is not what it was.
+ */
+export type Change = {
+    key: string;
+    title: string;
+    status?: string;
+    /**
+     * Whether the status is what differs; the title alone was changed if not.
+     */
+    restatus: boolean;
 };
 
 /**
@@ -72,6 +89,12 @@ export type Modules = {
      */
     show: (references: string[]) => () => void;
 };
+
+/**
+ * Told when a round of questions found something different from what was
+ * known.
+ */
+export type OnChange = (module: Module, changes: Change[]) => void;
 
 /**
  * Provided once by the app, so every view that shows an entry can show what
@@ -148,7 +171,12 @@ const ask = async (
 
     await Promise.all(Array.from({length: Math.min(PARALLEL, queue.length)}, work));
 
-    return {result: signal.aborted ? 'dropped' : (failure ?? 'done'), found, missing};
+    return {
+        result: signal.aborted ? 'dropped' : (failure ?? 'done'),
+        found,
+        missing,
+        changed: [],
+    };
 };
 
 /**
@@ -209,6 +237,7 @@ const keysOf = (source: Source, references: string[]): string[] => [
  * and those of the todos still open
  * @param checking whether to check the sign in, once and again whenever the
  * setup changes
+ * @param onChange told of answers that differ from those kept
  */
 const useModule = (
     module: Module,
@@ -216,6 +245,7 @@ const useModule = (
     revision: number,
     wanted: ReadonlySet<string>,
     checking: boolean,
+    onChange?: OnChange,
 ): Running => {
     const enabled = settings[module.id as keyof Settings] === true;
     // what the module is set up from, so it is only set up again when that
@@ -249,6 +279,7 @@ const useModule = (
     const signal = useRef<AbortSignal>(undefined);
     const pending = useRef(new Set<string>());
     const paused = useRef(0);
+    const told = useRef(onChange);
     const [previous, setPrevious] = useState(source);
 
     // set up anew, it starts over, reset while rendering so the old titles
@@ -273,6 +304,9 @@ const useModule = (
         // oxlint-disable-next-line react/exhaustive-effect-dependencies
     }, [source]);
 
+    // read when an answer comes in, so a new callback is not a new setup
+    told.current = onChange;
+
     const every = module.poll?.(settings);
 
     useEffect(() => {
@@ -293,11 +327,32 @@ const useModule = (
                 return undefined;
             }
 
-            const outcome = await ask(source, keys, current, (key, answer) => {
+            const before = answers(source.scope);
+            const changed: Change[] = [];
+            const asked = await ask(source, keys, current, (key, answer) => {
+                const was = before.get(key);
+
+                // a first answer is not a change, and neither is one that is
+                // no longer there: that is the module's setup, not the reference
+                if (was && answer && (was.title !== answer.title || was.status !== answer.status)) {
+                    changed.push({
+                        key,
+                        title: answer.title,
+                        status: answer.status,
+                        restatus: was.status !== answer.status,
+                    });
+                }
+
                 store.saveTitle(source.scope, key, answer?.title ?? null, answer?.status);
                 setStored(answers(source.scope));
                 setConnection('ok');
             });
+
+            const outcome = {...asked, changed};
+
+            if (changed.length > 0) {
+                told.current?.(module, changed);
+            }
 
             if (outcome.result === 'refused' || outcome.result === 'unreachable') {
                 // the same token will be turned down again, so not until it
@@ -308,7 +363,7 @@ const useModule = (
 
             return outcome;
         },
-        [source],
+        [source, module],
     );
 
     useEffect(() => {
@@ -445,8 +500,14 @@ const useModule = (
  * @param revision
  * @param checking whether the sign ins are checked, as while the modules are
  * on screen: once, and again whenever a module's setup changes
+ * @param onChange told when a module's answer differs from the one kept
  */
-const useModules = (settings: Settings, revision: number, checking = false): Modules => {
+const useModules = (
+    settings: Settings,
+    revision: number,
+    checking = false,
+    onChange?: OnChange,
+): Modules => {
     // how many places on screen show each reference
     const shown = useRef(new Map<string, number>());
     const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
@@ -501,7 +562,7 @@ const useModules = (settings: Settings, revision: number, checking = false): Mod
     // same hooks in the same order
     const modules = MODULES.map((module) =>
         // oxlint-disable-next-line react/rules-of-hooks
-        useModule(module, settings, revision, wanted, checking),
+        useModule(module, settings, revision, wanted, checking, onChange),
     );
 
     return {
