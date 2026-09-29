@@ -44,6 +44,10 @@ type Core = {
      * shows, like a pull request that was merged.
      */
     sound: boolean;
+    /**
+     * Whether what you do in Jira and GitHub is kept, for automatic entries.
+     */
+    activity: boolean;
 };
 
 /**
@@ -61,6 +65,7 @@ export const DEFAULTS: Settings = {
     hints: true,
     colourBlind: false,
     sound: true,
+    activity: false,
     ...defaults(),
 };
 
@@ -139,6 +144,14 @@ export const GENERAL: Definition<Settings>[] = [
         description:
             "Rings the terminal's bell when Jira or GitHub says something changed, like a pull request that was merged; the note in the status row appears either way.",
         values: [true, false],
+        format: (on) => (on ? 'on' : 'off'),
+    }),
+    define({
+        id: 'activity',
+        label: 'Keep activity',
+        description:
+            "While codi is open, looks every few minutes at what you do in Jira and GitHub - pull requests opened, reviewed and merged, the commits on them, tickets moved on - and keeps a record of it beside the journal's entries.",
+        values: [false, true],
         format: (on) => (on ? 'on' : 'off'),
     }),
 ];

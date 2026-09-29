@@ -144,6 +144,7 @@ Press <kbd>?</kbd> in codicitas for all of them.
 | Key hints            | shown or hidden, once you know them                                                     |
 | Colour-blind mode    | says with marks what is otherwise only a colour, like how a pull request's checks stand |
 | Sound on change      | rings the terminal's bell when Jira or GitHub says something changed, on or off         |
+| Keep activity        | keeps what you do in Jira and GitHub while codi is open, off or on                      |
 
 </details>
 

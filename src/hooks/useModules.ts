@@ -6,6 +6,7 @@ import type {Settings} from '#/services/settings';
 import * as store from '#/services/store';
 import type {Templates} from '#/services/template';
 import {due, type Known} from '#/services/titles';
+import useActivity from './useActivity';
 
 /**
  * How asking a module last went: not set up, nothing answered yet, checking
@@ -228,7 +229,8 @@ const keysOf = (source: Source, references: string[]): string[] => [
  * fresh, is asked about now and shown as it comes in. A module that polls is
  * looked at again every so often while codi is open, for answers that went
  * stale meanwhile. What is not on screen is not asked about until it is,
- * unless an open todo mentions it.
+ * unless an open todo mentions it. While activity is kept, what the account
+ * does there is kept as well.
  *
  * @param module
  * @param settings
@@ -262,6 +264,8 @@ const useModule = (
         // oxlint-disable-next-line react/exhaustive-deps
         [module, setup],
     );
+    useActivity(source, settings.activity);
+
     // every reference of the module's in the journal, as written
     const references = useMemo(
         () => store.topics().filter(module.matches),

@@ -49,6 +49,46 @@ export type Check = {
 };
 
 /**
+ * What was done to something a module knows: a pull request opened, a commit
+ * pushed to it, a review given, a ticket moved on; done or dropped when that
+ * finished it.
+ */
+export type Doing = 'opened' | 'committed' | 'reviewed' | 'moved' | 'done' | 'dropped';
+
+/**
+ * One thing the signed in account did, or that finished what it did, like
+ * its pull request merged by a colleague, as a module found it.
+ */
+export type Activity = {
+    /**
+     * Its own under the module's scope, so finding it again keeps it once.
+     */
+    id: string;
+    /**
+     * When it happened, as an ISO instant.
+     */
+    at: string;
+    kind: Doing;
+    /**
+     * What it was done to, resolved, like sovrin/sonotas#12.
+     */
+    key: string;
+    /**
+     * The same as the journal writes it, like legacy#12.
+     */
+    reference: string;
+    /**
+     * The title of what it was done to, as it was when asked.
+     */
+    title: string;
+    /**
+     * What else there is to say, in a few words: a commit's headline, how a
+     * review went, the status a ticket was moved to.
+     */
+    detail?: string;
+};
+
+/**
  * A module set up and ready to be asked.
  */
 export type Source = {
@@ -76,6 +116,13 @@ export type Source = {
      * before anything is written. Throws as lookup does.
      */
     check: (signal?: AbortSignal) => Promise<Check>;
+    /**
+     * What the signed in account did to whatever changed since then, however
+     * long ago each thing was done: a commit made yesterday may only have
+     * been pushed now. Missing for a module that cannot tell. Throws as
+     * lookup does.
+     */
+    activity?: (since: Date, signal?: AbortSignal) => Promise<Activity[]>;
     /**
      * Where the reference can be opened.
      *

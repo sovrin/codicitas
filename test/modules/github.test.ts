@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 import github, {
+    activity,
     aliasesIn,
     check,
     githubOf,
@@ -241,6 +242,443 @@ describe('check', () => {
         await assert.rejects(check(GITHUB, undefined, answer(401).request), Refused);
         await assert.rejects(
             check(GITHUB, undefined, answer(200, {errors: [{type: 'INTERNAL'}]}).request),
+            (reason) => !(reason instanceof Refused),
+        );
+    });
+});
+
+const commit = (headline: string, users: (string | null)[], at = '2026-09-29T09:00:00Z') => ({
+    commit: {
+        messageHeadline: headline,
+        authoredDate: at,
+        authors: {nodes: users.map((login) => ({user: login ? {login} : null}))},
+    },
+});
+
+const review = (id: string, login: string, state: string, submittedAt: string | null) => ({
+    id,
+    state,
+    submittedAt,
+    author: {login},
+});
+
+const pr = (over: Record<string, unknown> = {}) => ({
+    number: 12,
+    title: ' Fix login ',
+    state: 'OPEN',
+    createdAt: '2026-09-29T08:00:00Z',
+    mergedAt: null as string | null,
+    closedAt: null as string | null,
+    author: {login: 'ada'},
+    mergedBy: null as {login: string} | null,
+    repository: {owner: {login: 'sovrin'}, name: 'sonotas'},
+    reviews: {nodes: [] as unknown[]},
+    commits: {nodes: [] as unknown[]},
+    ...over,
+});
+
+/**
+ * GitHub's search, a page at a time: each search by its pages, the
+ * cursor after page n being cn, the last page saying there is no next.
+ */
+const paged = (
+    pages: {authored: unknown[][]; reviewed: unknown[][]},
+    login: string | null = 'ada',
+    last = true,
+) => {
+    const asked: {query: string; after: string | null}[] = [];
+    const request = (async (_url: string, init: RequestInit) => {
+        const {variables} = JSON.parse(init.body as string);
+        const which = /author:@me/.test(variables.query) ? pages.authored : pages.reviewed;
+        const index = variables.after ? Number(variables.after.slice(1)) : 0;
+        const hasNextPage = index < which.length - 1 || !last;
+
+        asked.push(variables);
+
+        return new Response(
+            JSON.stringify({
+                data: {
+                    viewer: login ? {login} : null,
+                    search: {
+                        pageInfo: {hasNextPage, endCursor: `c${index + 1}`},
+                        nodes: which[index] ?? [],
+                    },
+                },
+            }),
+            {status: 200},
+        );
+    }) as unknown as typeof fetch;
+
+    return {asked, request};
+};
+
+const ids = (found: {id: string}[]) => found.map(({id}) => id).toSorted();
+
+const made = (id: string, at: string, kind: string, detail?: string) => ({
+    id: `sovrin/sonotas#12/${id}`,
+    at,
+    kind,
+    key: 'sovrin/sonotas#12',
+    reference: 'legacy#12',
+    title: 'Fix login',
+    ...(detail ? {detail} : {}),
+});
+
+describe('activity', () => {
+    const SINCE = new Date('2026-09-29T06:00:00.123Z');
+
+    const ask = async (
+        authored: unknown[],
+        reviewed: unknown[] = [],
+        setup = GITHUB,
+        login = 'ada',
+    ) =>
+        activity(
+            setup,
+            SINCE,
+            undefined,
+            paged({authored: [authored], reviewed: [reviewed]}, login).request,
+        );
+
+    it('searches what the account wrote and what it reviewed since then, to the second', async () => {
+        const {calls, request} = answer(200, {
+            data: {
+                viewer: {login: 'ada'},
+                search: {pageInfo: {hasNextPage: false, endCursor: null}, nodes: []},
+            },
+        });
+
+        assert.deepEqual(await activity(GITHUB, SINCE, undefined, request), []);
+        assert.equal(calls.length, 2);
+
+        const [authored, reviewed] = calls.map(({url, init}) => {
+            assert.equal(url, 'https://api.github.com/graphql');
+
+            return JSON.parse(init.body as string).variables;
+        });
+
+        assert.match(authored.query, /(^| )author:@me( |$)/);
+        assert.match(reviewed.query, /(^| )reviewed-by:@me( |$)/);
+
+        for (const {query, after} of [authored, reviewed]) {
+            assert.match(query, /(^| )is:pr( |$)/);
+            assert.match(query, /(^| )updated:>=2026-09-29T06:00:00Z( |$)/);
+            assert.equal(after, null);
+        }
+    });
+
+    it('reads every page of a search, each from where the one before ended', async () => {
+        const {asked, request} = paged({
+            authored: [[pr({number: 1})], [pr({number: 2})], [pr({number: 3})]],
+            reviewed: [
+                [],
+                [
+                    pr({
+                        number: 4,
+                        author: {login: 'bob'},
+                        mergedBy: {login: 'ada'},
+                        mergedAt: '2026-09-29T12:00:00Z',
+                        state: 'MERGED',
+                    }),
+                ],
+            ],
+        });
+        const found = await activity(GITHUB, SINCE, undefined, request);
+
+        assert.deepEqual(
+            asked.map(({query, after}) => [query.split(' ')[1], after]),
+            [
+                ['author:@me', null],
+                ['author:@me', 'c1'],
+                ['author:@me', 'c2'],
+                ['reviewed-by:@me', null],
+                ['reviewed-by:@me', 'c1'],
+            ],
+        );
+        assert.deepEqual(ids(found), [
+            'sovrin/sonotas#1/opened',
+            'sovrin/sonotas#2/opened',
+            'sovrin/sonotas#3/opened',
+            'sovrin/sonotas#4/merged',
+        ]);
+    });
+
+    it('stops reading a search that never ends after ten pages', async () => {
+        const {asked, request} = paged({authored: [[pr()]], reviewed: [[]]}, 'ada', false);
+
+        await activity(GITHUB, SINCE, undefined, request);
+        assert.equal(asked.filter(({query}) => /author:@me/.test(query)).length, 10);
+        assert.equal(asked.filter(({query}) => /reviewed-by:@me/.test(query)).length, 10);
+    });
+
+    it('stops at a page that says there is more but not where', async () => {
+        const {calls, request} = answer(200, {
+            data: {
+                viewer: {login: 'ada'},
+                search: {pageInfo: {hasNextPage: true, endCursor: null}, nodes: []},
+            },
+        });
+
+        await activity(GITHUB, SINCE, undefined, request);
+        assert.equal(calls.length, 2);
+    });
+
+    it('tells what was done to a pull request of its own, each under its own id', async () => {
+        const found = await ask([
+            pr({
+                commits: {nodes: [commit('Handle expired sessions', ['ada'])]},
+                reviews: {nodes: [review('R1', 'ada', 'COMMENTED', '2026-09-29T10:00:00Z')]},
+                state: 'MERGED',
+                mergedAt: '2026-09-29T11:00:00Z',
+                closedAt: '2026-09-29T11:00:00Z',
+                mergedBy: {login: 'ada'},
+            }),
+        ]);
+        assert.deepEqual(found, [
+            made('opened', '2026-09-29T08:00:00.000Z', 'opened'),
+            made(
+                'commit/2026-09-29T09:00:00Z/Handle expired sessions',
+                '2026-09-29T09:00:00.000Z',
+                'committed',
+                'Handle expired sessions',
+            ),
+            made('review/R1', '2026-09-29T10:00:00.000Z', 'reviewed', 'commented'),
+            made('merged', '2026-09-29T11:00:00.000Z', 'done'),
+        ]);
+    });
+
+    it('knows a commit by when it was written and what it says, so a rebase keeps it once', async () => {
+        const before = await ask([pr({commits: {nodes: [commit('Fix', ['ada'])]}})]);
+        const rebased = await ask([
+            pr({commits: {nodes: [{commit: {...commit('Fix', ['ada']).commit, oid: 'new'}}]}}),
+        ]);
+
+        assert.deepEqual(ids(rebased), ids(before));
+    });
+
+    it('says how a review went, in words', async () => {
+        const found = await ask(
+            [],
+            [
+                pr({
+                    author: {login: 'bob'},
+                    reviews: {
+                        nodes: [
+                            review('R1', 'ada', 'CHANGES_REQUESTED', '2026-09-29T09:00:00Z'),
+                            review('R2', 'ada', 'APPROVED', '2026-09-29T10:00:00Z'),
+                        ],
+                    },
+                }),
+            ],
+        );
+
+        assert.deepEqual(
+            found.map(({kind, detail}) => [kind, detail]),
+            [
+                ['reviewed', 'changes requested'],
+                ['reviewed', 'approved'],
+            ],
+        );
+    });
+
+    it('tells a pull request of its own closed unmerged as dropped', async () => {
+        const found = await ask([pr({state: 'CLOSED', closedAt: '2026-09-29T12:00:00Z'})]);
+
+        assert.deepEqual(
+            found.map(({id, kind, at}) => [id, kind, at]),
+            [
+                ['sovrin/sonotas#12/opened', 'opened', '2026-09-29T08:00:00.000Z'],
+                ['sovrin/sonotas#12/closed', 'dropped', '2026-09-29T12:00:00.000Z'],
+            ],
+        );
+    });
+
+    it("leaves out someone else's pull request closed unmerged, and one merged by another", async () => {
+        const found = await ask(
+            [],
+            [
+                pr({
+                    number: 1,
+                    author: {login: 'bob'},
+                    state: 'CLOSED',
+                    closedAt: '2026-09-29T12:00:00Z',
+                }),
+                pr({
+                    number: 2,
+                    author: {login: 'bob'},
+                    state: 'MERGED',
+                    mergedAt: '2026-09-29T12:00:00Z',
+                    mergedBy: {login: 'carla'},
+                }),
+            ],
+        );
+
+        assert.deepEqual(found, []);
+    });
+
+    it("counts merging someone else's pull request as done", async () => {
+        const found = await ask(
+            [],
+            [
+                pr({
+                    author: {login: 'bob'},
+                    state: 'MERGED',
+                    mergedAt: '2026-09-29T12:00:00Z',
+                    mergedBy: {login: 'ada'},
+                }),
+            ],
+        );
+
+        assert.deepEqual(ids(found), ['sovrin/sonotas#12/merged']);
+        assert.equal(found[0].kind, 'done');
+    });
+
+    it('counts a merge of its own pull request as done, whoever merged it', async () => {
+        const found = await ask([
+            pr({state: 'MERGED', mergedAt: '2026-09-29T12:00:00Z', mergedBy: {login: 'bob'}}),
+        ]);
+
+        assert.deepEqual(ids(found), ['sovrin/sonotas#12/merged', 'sovrin/sonotas#12/opened']);
+    });
+
+    it("leaves out others' commits and reviews, and reviews not sent yet", async () => {
+        const found = await ask(
+            [],
+            [
+                pr({
+                    author: {login: 'bob'},
+                    commits: {
+                        nodes: [commit('By Bob', ['bob']), commit('Together', ['bob', 'ada'])],
+                    },
+                    reviews: {
+                        nodes: [
+                            review('R1', 'bob', 'APPROVED', '2026-09-29T09:00:00Z'),
+                            review('R2', 'ada', 'PENDING', '2026-09-29T09:00:00Z'),
+                            review('R3', 'ada', 'PENDING', null),
+                            review('R4', 'ada', 'COMMENTED', null),
+                        ],
+                    },
+                }),
+            ],
+        );
+
+        // a commit written together counts for each of its authors
+        assert.deepEqual(ids(found), ['sovrin/sonotas#12/commit/2026-09-29T09:00:00Z/Together']);
+    });
+
+    it('counts a commit GitHub cannot tie to anyone only on a pull request of its own', async () => {
+        const unlinked = {nodes: [commit('Unlinked', [null]), commit('Nobody', [])]};
+        const found = await ask(
+            [pr({number: 1, commits: unlinked})],
+            [pr({number: 2, author: {login: 'bob'}, commits: unlinked})],
+        );
+
+        assert.deepEqual(ids(found), [
+            'sovrin/sonotas#1/commit/2026-09-29T09:00:00Z/Nobody',
+            'sovrin/sonotas#1/commit/2026-09-29T09:00:00Z/Unlinked',
+            'sovrin/sonotas#1/opened',
+        ]);
+    });
+
+    it('leaves out what GitHub gave no moment it can read for, and keeps the rest', async () => {
+        const found = await ask([
+            pr({
+                createdAt: 'yesterday',
+                commits: {nodes: [commit('Bad date', ['ada'], ''), commit('Good', ['ada'])]},
+                state: 'CLOSED',
+                closedAt: null,
+            }),
+        ]);
+
+        assert.deepEqual(ids(found), ['sovrin/sonotas#12/commit/2026-09-29T09:00:00Z/Good']);
+    });
+
+    it('knows the account whatever the case of its login', async () => {
+        const found = await ask([pr({author: {login: 'Ada'}})], [], GITHUB, 'ADA');
+
+        assert.deepEqual(ids(found), ['sovrin/sonotas#12/opened']);
+    });
+
+    it('keys by the repository as configured, and refers by its first short name', async () => {
+        const TWO = {
+            repositories: new Map([
+                ['legacy', {owner: 'sovrin', name: 'sonotas'}],
+                ['old', {owner: 'Sovrin', name: 'Sonotas'}],
+            ]),
+            token: 'secret',
+        };
+        const found = await ask(
+            [pr({repository: {owner: {login: 'SOVRIN'}, name: 'SoNotas'}})],
+            [],
+            TWO,
+        );
+
+        assert.deepEqual(
+            found.map(({key, reference}) => [key, reference]),
+            [['sovrin/sonotas#12', 'legacy#12']],
+        );
+    });
+
+    it('skips pull requests of repositories not set up, and issues the search found', async () => {
+        const found = await ask([
+            pr({number: 1, repository: {owner: {login: 'acme'}, name: 'api'}}),
+            {},
+            null,
+            {...pr({number: 2}), number: undefined},
+            pr({number: 3}),
+        ]);
+
+        assert.deepEqual(ids(found), ['sovrin/sonotas#3/opened']);
+    });
+
+    it('tells each thing once, however many searches found the pull request', async () => {
+        const both = pr({
+            commits: {nodes: [commit('Fix', ['ada'])]},
+            reviews: {nodes: [review('R1', 'ada', 'COMMENTED', '2026-09-29T10:00:00Z')]},
+        });
+        const found = await ask([both], [structuredClone(both)]);
+
+        assert.deepEqual(ids(found), [
+            'sovrin/sonotas#12/commit/2026-09-29T09:00:00Z/Fix',
+            'sovrin/sonotas#12/opened',
+            'sovrin/sonotas#12/review/R1',
+        ]);
+    });
+
+    it('throws when a page does not say who the account is, or has no search', async () => {
+        await assert.rejects(
+            activity(
+                GITHUB,
+                SINCE,
+                undefined,
+                paged({authored: [[]], reviewed: [[]]}, null).request,
+            ),
+            (reason) => !(reason instanceof Refused),
+        );
+        await assert.rejects(
+            activity(
+                GITHUB,
+                SINCE,
+                undefined,
+                answer(200, {data: {viewer: {login: 'ada'}}}).request,
+            ),
+            (reason) => !(reason instanceof Refused),
+        );
+        await assert.rejects(
+            activity(
+                GITHUB,
+                SINCE,
+                undefined,
+                answer(200, {data: null, errors: [{type: 'INTERNAL'}]}).request,
+            ),
+            (reason) => !(reason instanceof Refused),
+        );
+    });
+
+    it('tells a refused token apart from GitHub not answering', async () => {
+        await assert.rejects(activity(GITHUB, SINCE, undefined, answer(401).request), Refused);
+        await assert.rejects(
+            activity(GITHUB, SINCE, undefined, answer(502).request),
             (reason) => !(reason instanceof Refused),
         );
     });

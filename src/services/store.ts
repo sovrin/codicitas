@@ -3,7 +3,7 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {DATA_DIR, DATABASE_FILE, SEARCH_LIMIT} from '#/const';
-import type {Answer} from '#/modules/module';
+import type {Activity, Answer, Doing} from '#/modules/module';
 import {type Entry, MID, type Priority, type Tag, TAGS} from './journal';
 import {type Kind, mentionsIn} from './references';
 
@@ -117,6 +117,27 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
             index(db, id, text);
         }
     },
+    // what the signed in account did, as each module found it, kept under the
+    // module's scope like the titles; and when each scope was first and last
+    // looked at, so a look after codi was closed starts where the last one
+    // ended, and none reaches back before the first
+    `CREATE TABLE activity (
+        scope TEXT NOT NULL,
+        id TEXT NOT NULL,
+        at TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        key TEXT NOT NULL,
+        reference TEXT NOT NULL,
+        title TEXT NOT NULL,
+        detail TEXT,
+        PRIMARY KEY (scope, id)
+    );
+    CREATE INDEX activity_at ON activity (at);
+    CREATE TABLE looks (
+        scope TEXT PRIMARY KEY,
+        first TEXT NOT NULL,
+        at TEXT NOT NULL
+    );`,
 ];
 
 /**
@@ -546,4 +567,95 @@ export const saveTitle = (
         .prepare(`INSERT INTO titles (scope, key, title, status) VALUES (?, ?, ?, ?)
             ON CONFLICT (scope, key) DO UPDATE SET title = excluded.title, status = excluded.status, asked_at = excluded.asked_at`)
         .run(scope, key, title, status ?? null);
+};
+
+/**
+ * Keeps what a module found the account did, each thing once: what is found
+ * again stays as it was first found. How many were new.
+ *
+ * @param scope
+ * @param found
+ */
+export const saveActivity = (scope: string, found: Activity[]): number => {
+    const insert = db().prepare(
+        'INSERT OR IGNORE INTO activity (scope, id, at, kind, key, reference, title, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+    let added = 0;
+
+    db().exec('BEGIN');
+
+    try {
+        for (const {id, at, kind, key, reference, title, detail} of found) {
+            added += Number(
+                insert.run(scope, id, at, kind, key, reference, title, detail ?? null).changes,
+            );
+        }
+
+        db().exec('COMMIT');
+    } catch (reason) {
+        db().exec('ROLLBACK');
+        throw reason;
+    }
+
+    return added;
+};
+
+export type Kept = Activity & {scope: string};
+
+/**
+ * What the account did from a moment on, in the order it did it.
+ *
+ * @param from an ISO instant
+ */
+export const activity = (from: string): Kept[] =>
+    (
+        db()
+            .prepare(
+                'SELECT scope, id, at, kind, key, reference, title, detail FROM activity WHERE at >= ? ORDER BY at, scope, id',
+            )
+            .all(from) as (Omit<Kept, 'detail'> & {detail: string | null})[]
+    ).map(({detail, ...kept}) => ({
+        ...kept,
+        kind: kept.kind as Doing,
+        ...(detail === null ? {} : {detail}),
+    }));
+
+export type Looked = {
+    /**
+     * From when the first look kept what was done, as an ISO instant.
+     */
+    first: string;
+    /**
+     * When the last look was, as an ISO instant.
+     */
+    last: string;
+};
+
+/**
+ * When a scope was first and last looked at for activity, if ever.
+ *
+ * @param scope
+ */
+export const looked = (scope: string): Looked | undefined => {
+    const row = db().prepare('SELECT first, at FROM looks WHERE scope = ?').get(scope) as
+        | {first: string; at: string}
+        | undefined;
+
+    return row && {first: row.first, last: row.at};
+};
+
+/**
+ * Says a scope was looked at. What the first look kept from stays, however
+ * often it is looked at again.
+ *
+ * @param scope
+ * @param first from when the first look kept what was done, as an ISO instant
+ * @param at an ISO instant
+ */
+export const saveLook = (scope: string, first: string, at: string): void => {
+    db()
+        .prepare(
+            'INSERT INTO looks (scope, first, at) VALUES (?, ?, ?) ON CONFLICT (scope) DO UPDATE SET at = excluded.at',
+        )
+        .run(scope, first, at);
 };

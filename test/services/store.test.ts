@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {after, before, describe, it} from 'node:test';
 import {
+    activity,
     add,
     asked,
     close,
@@ -13,12 +14,15 @@ import {
     known,
     load,
     loadSettings,
+    looked,
     move,
     openTodos,
     path,
     previousDay,
     remove,
     restore,
+    saveActivity,
+    saveLook,
     saveSetting,
     saveTitle,
     search,
@@ -343,10 +347,103 @@ describe('store', () => {
         assert.equal(titles('github.com').get('sovrin/sonotas#12').status, 'merged');
     });
 
+    it('keeps what a module found the account did, each thing once as first found', () => {
+        const opened = {
+            id: 'sovrin/sonotas#12/opened',
+            at: '2026-09-29T08:00:00.000Z',
+            kind: 'opened' as const,
+            key: 'sovrin/sonotas#12',
+            reference: 'legacy#12',
+            title: 'Fix login',
+        };
+        const review = {
+            ...opened,
+            id: 'sovrin/sonotas#12/review/R1',
+            at: '2026-09-29T10:00:00.000Z',
+            kind: 'reviewed' as const,
+            detail: 'approved',
+        };
+
+        assert.equal(saveActivity('github.com', [review, opened]), 2);
+        assert.equal(
+            saveActivity('github.com', [
+                {...opened, title: 'Fix login, renamed', at: '2026-09-29T09:00:00.000Z'},
+                {...review, id: 'sovrin/sonotas#12/merged', kind: 'done', detail: undefined},
+            ]),
+            1,
+        );
+        // the same id under another scope is another thing
+        assert.equal(saveActivity('https://acme.atlassian.net', [{...opened, key: 'ACME-7'}]), 1);
+        assert.equal(saveActivity('github.com', []), 0);
+
+        assert.deepEqual(activity('2026-09-29T08:00:00.000Z'), [
+            {...opened, scope: 'github.com'},
+            {...opened, key: 'ACME-7', scope: 'https://acme.atlassian.net'},
+            // at the same moment, by scope and then by id
+            {
+                ...opened,
+                id: 'sovrin/sonotas#12/merged',
+                at: '2026-09-29T10:00:00.000Z',
+                kind: 'done',
+                scope: 'github.com',
+            },
+            {...review, scope: 'github.com'},
+        ]);
+    });
+
+    it('tells activity from a moment on, that moment included, in the order it happened', () => {
+        saveActivity('github.com', [
+            {
+                id: 'sovrin/sonotas#13/opened',
+                at: '2026-09-28T23:59:59.999Z',
+                kind: 'opened',
+                key: 'sovrin/sonotas#13',
+                reference: 'legacy#13',
+                title: 'Late last night',
+            },
+        ]);
+
+        assert.deepEqual(
+            activity('2026-09-29T10:00:00.000Z').map(({id}) => id),
+            ['sovrin/sonotas#12/merged', 'sovrin/sonotas#12/review/R1'],
+        );
+        assert.deepEqual(activity('2026-09-29T10:00:00.001Z'), []);
+        assert.equal(activity('2026-09-28T00:00:00.000Z')[0].id, 'sovrin/sonotas#13/opened');
+        assert.equal('detail' in activity('2026-09-28T00:00:00.000Z')[0], false);
+    });
+
+    it('keeps when each scope was first and last looked at for activity', () => {
+        const FIRST = '2026-09-28T22:00:00.000Z';
+
+        assert.equal(looked('github.com'), undefined);
+
+        saveLook('github.com', FIRST, '2026-09-29T08:00:00.000Z');
+        saveLook(
+            'https://acme.atlassian.net',
+            '2026-09-27T22:00:00.000Z',
+            '2026-09-29T07:00:00.000Z',
+        );
+        assert.deepEqual(
+            {...looked('github.com')},
+            {first: FIRST, last: '2026-09-29T08:00:00.000Z'},
+        );
+
+        // what the first look kept from stays; only the last look moves on
+        saveLook('github.com', '2026-09-29T22:00:00.000Z', '2026-09-29T08:05:00.000Z');
+        assert.deepEqual(
+            {...looked('github.com')},
+            {first: FIRST, last: '2026-09-29T08:05:00.000Z'},
+        );
+        assert.deepEqual(
+            {...looked('https://acme.atlassian.net')},
+            {first: '2026-09-27T22:00:00.000Z', last: '2026-09-29T07:00:00.000Z'},
+        );
+    });
+
     it('records how far the schema has migrated', () => {
         const db = new DatabaseSync(path(), {readOnly: true});
 
-        assert.deepEqual({...db.prepare('PRAGMA user_version').get()}, {user_version: 13});
+        assert.deepEqual({...db.prepare('PRAGMA user_version').get()}, {user_version: 14});
         db.close();
     });
 
