@@ -47,7 +47,7 @@ services. `#/` is the alias for `src/`.
   syntax table together.
 - **The text of an entry is the truth.** Mentions are an index rebuilt from it (`store.ts`); never
   store something that cannot be derived from the text and the fields. An automatic entry, written
-  from what Jira and GitHub say you did, says all of it in its own text and fields and never points
+  from what the modules say you did, says all of it in its own text and fields and never points
   at the activity it came from. What links the two lives outside the entry: `activity.entry_id`, and
   the `automatic` table's record of what codi wrote, by which it tells an entry you changed.
 - **Migrations are append-only.** Add a step to `MIGRATIONS` in `store.ts`; never edit a shipped one.
