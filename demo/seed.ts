@@ -4,8 +4,8 @@
  * writes: /tags, !priorities, >due dates and all. Jira and GitHub are set up against the
  * stand-ins in mock.mjs.
  */
-import {prepare} from '#/services/journal';
 import * as store from '#/services/store';
+import {prepare} from '#/services/syntax';
 import {toClock, toKey} from '#/utils';
 
 /**
@@ -68,6 +68,34 @@ write(toKey(), ago(250), '/todo !h >tod review api#1502 with @mira');
 write(toKey(), ago(140), '/done wrote the runbook for #payments retries');
 write(toKey(), ago(55), '/todo shop#490 needs screenshots');
 
+// what codi found done in GitHub and Jira, which it writes down itself, as one
+// entry, once it opens
+const done = (minutes: number) => ({
+    at: new Date(Date.now() - minutes * 60_000).toISOString(),
+    kind: 'done' as const,
+});
+
+store.saveActivity('github.com', [
+    {
+        ...done(122),
+        id: 'acme/shop#486/merged',
+        key: 'acme/shop#486',
+        reference: 'shop#486',
+        title: 'SHOP-307 Show delivery dates',
+    },
+]);
+store.saveActivity('https://acme.atlassian.net', [
+    {
+        ...done(120),
+        id: 'SHOP-307/1',
+        key: 'SHOP-307',
+        reference: 'SHOP-307',
+        title: 'Delivery dates in the cart',
+        detail: 'Done',
+    },
+]);
+
+store.saveSetting('activity', true);
 store.saveSetting('gap', 45);
 store.saveSetting('jira', true);
 store.saveSetting('jiraSite', 'acme.atlassian.net');

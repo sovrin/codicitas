@@ -5,7 +5,7 @@
 <h1 align="center">codicitas</h1>
 
 <p align="center">
-  <img src="demo/screenshot.png" width="880" alt="codicitas: today down one line. Entries with ticks and open todos, one of them due today, pull requests with their checks and titles from GitHub in the colour of how they stand, a Jira ticket's title, the breaks between entries, and now.">
+  <img src="demo/screenshot.png" width="880" alt="codicitas: today down one line. Entries with ticks and open todos, one of them due today, pull requests with their checks and titles from GitHub in the colour of how they stand, a Jira ticket's title, an entry codicitas wrote itself about a merged pull request and its finished ticket, the breaks between entries, and now.">
 </p>
 
 <p align="center">
@@ -41,7 +41,7 @@ npm link
 ## See it in use
 
 <p align="center">
-  <img src="demo/demo.gif" width="880" alt="codicitas in use: the day with titles and checks from Jira and GitHub, writing an entry and a todo due by Friday, the standup, open todos with what's due first, search, refreshing a pull request whose checks passed, and the GitHub settings.">
+  <img src="demo/demo.gif" width="880" alt="codicitas in use: the day with titles and checks from Jira and GitHub and an entry it wrote itself, writing an entry and a todo due by Friday, the standup, open todos with what's due first, search, refreshing a pull request whose checks passed, and the GitHub settings.">
 </p>
 
 ## Write

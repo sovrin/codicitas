@@ -17,6 +17,7 @@ const RUNNING = Number(process.env.DEMO_CHECKS_RUN_FOR ?? 20_000);
 const TICKETS = {
     'SHOP-298': ['Cart forgets its items after login', 'done', 'Done'],
     'SHOP-305': ['Cart empties on a second tab', 'done', 'Duplicate'],
+    'SHOP-307': ['Delivery dates in the cart', 'done', 'Done'],
     'SHOP-311': ['Payments fail silently on a timeout', 'indeterminate'],
     'OPS-72': ['Rotate the staging certificates', 'indeterminate'],
 };
@@ -28,6 +29,7 @@ const PULLS = {
         state: 'OPEN',
         checks: () => (Date.now() - started > RUNNING ? 'SUCCESS' : 'PENDING'),
     },
+    'acme/shop#486': {title: 'Show delivery dates', state: 'MERGED'},
     'acme/shop#490': {title: 'Dark mode for the order history', state: 'OPEN', checks: () => null},
     'acme/api#1498': {title: 'Bump the search index', state: 'CLOSED'},
     'acme/api#1502': {
@@ -84,6 +86,34 @@ const github = ({owner, name, number}) => {
     });
 };
 
+/**
+ * What the account did since codi last looked: nothing, since what there is to
+ * write down is in the journal from the start, by seed.ts.
+ */
+const nothingDone = () =>
+    json({
+        data: {
+            viewer: {login: 'you'},
+            search: {pageInfo: {hasNextPage: false, endCursor: null}, nodes: []},
+        },
+    });
+
+/**
+ * Who the token belongs to, and that it may see every repository asked about,
+ * each named o0 and n0, o1 and n1 and so on.
+ */
+const signedIn = (variables) =>
+    json({
+        data: {
+            viewer: {login: 'you'},
+            ...Object.fromEntries(
+                Object.keys(variables)
+                    .filter((name) => name.startsWith('n'))
+                    .map((name) => [name.replace('n', 'r'), {id: name}]),
+            ),
+        },
+    });
+
 globalThis.fetch = async (input, init) => {
     const url = String(input instanceof Request ? input.url : input);
     const ticket = /^https:\/\/acme\.atlassian\.net\/rest\/api\/2\/issue\/([^?]+)/.exec(url);
@@ -94,10 +124,28 @@ globalThis.fetch = async (input, init) => {
         return jira(decodeURIComponent(ticket[1]));
     }
 
+    if (url === 'https://acme.atlassian.net/rest/api/2/myself') {
+        await late();
+
+        return json({accountId: 'you', displayName: 'You'});
+    }
+
+    if (url.startsWith('https://acme.atlassian.net/rest/api/2/search/jql?')) {
+        await late();
+
+        return json({issues: [], isLast: true});
+    }
+
     if (url === 'https://api.github.com/graphql') {
         await late();
 
-        return github(JSON.parse(init.body).variables);
+        const {variables} = JSON.parse(init.body);
+
+        if (variables.query) {
+            return nothingDone();
+        }
+
+        return variables.number ? github(variables) : signedIn(variables);
     }
 
     return real(input, init);
