@@ -45,8 +45,7 @@ type Core = {
      */
     sound: boolean;
     /**
-     * Whether what you do in Jira and GitHub is kept and written down as
-     * entries.
+     * Whether what you do in the modules is kept and written down as entries.
      */
     activity: boolean;
 };

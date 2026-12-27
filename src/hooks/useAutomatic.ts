@@ -26,7 +26,7 @@ const voicesOf = (settings: Settings): Voices => {
 };
 
 /**
- * Writes down, while codi is open, what the account did in Jira and GitHub
+ * Writes down, while codi is open, what the account did in the modules
  * once each piece of work is ready, looking again as the clock moves on. Not
  * while the journal is halfway through something, like an edit of the very
  * entry that would grow; it goes on once that is done.

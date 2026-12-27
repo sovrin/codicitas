@@ -13,7 +13,7 @@ const DAY = 24 * 60 * MINUTE;
 export const REACH = 7 * DAY;
 
 /**
- * GitHub's search takes a while to see what changed, so each look asks from
+ * A service can take a while to show what changed, so each look asks from
  * a little before the last one ended; what is found twice is kept once.
  */
 export const OVERLAP = 10 * MINUTE;
