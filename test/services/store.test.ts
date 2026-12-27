@@ -50,6 +50,30 @@ const doing = (id: string, at: string, kind: 'opened' | 'committed' = 'committed
 
 const ids = (kept: {scope: string; id: string}[]) => kept.map(({scope, id}) => `${scope} ${id}`);
 
+const change = (sql: string) => {
+    const db = new DatabaseSync(path());
+
+    db.exec(sql);
+    db.close();
+};
+
+/**
+ * Makes writing mentions fail, as a crash halfway through would.
+ *
+ * @param work
+ */
+const failing = (work: () => void) => {
+    change(
+        "CREATE TRIGGER halfway BEFORE INSERT ON mentions BEGIN SELECT RAISE(ABORT, 'halfway'); END",
+    );
+
+    try {
+        assert.throws(work, /halfway/);
+    } finally {
+        change('DROP TRIGGER halfway');
+    }
+};
+
 describe('store', () => {
     let root: string;
 
@@ -877,6 +901,38 @@ describe('store', () => {
                 {used: 1, entry_id: null},
             );
             db.close();
+        });
+    });
+
+    describe('an entry whose mentions cannot be written', () => {
+        const DAY = '2026-11-02';
+        const ENTRY = {time: '09:00', tag: 'note', text: 'saw ACME-1'} as const;
+
+        it('is not added', () => {
+            failing(() => add(DAY, ENTRY));
+
+            assert.deepEqual(load(DAY), []);
+        });
+
+        it('stays as it was when changed, and still mentions what it did', () => {
+            const id = add(DAY, ENTRY);
+            const earlier = get(id);
+
+            failing(() => update(id, {tag: 'todo', text: 'saw ACME-2', priority: 3}));
+
+            assert.deepEqual(get(id), earlier);
+            assert.deepEqual(mentioning(DAY, ['ACME-1']), [id]);
+            remove(id);
+        });
+
+        it('is not put back', () => {
+            const id = add(DAY, ENTRY);
+            const removed = get(id);
+
+            remove(id);
+            failing(() => restore(removed));
+
+            assert.equal(get(id), undefined);
         });
     });
 });

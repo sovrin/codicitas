@@ -51,16 +51,24 @@ export const db = (): DatabaseSync => {
     return opened;
 };
 
+let isWriting = false;
+
 /**
  * Runs writes all at once or not at all, so what is written from several
  * places at once, like an entry and what it was written from, cannot be left
  * halfway. Whatever is read inside is what the writes go by: another codi
- * writing meanwhile waits until this is done.
+ * writing meanwhile waits until this is done. Inside another one it is part
+ * of that, and is undone with it.
  *
  * @param work
  */
 export const atomically = <T>(work: () => T): T => {
+    if (isWriting) {
+        return work();
+    }
+
     db().exec('BEGIN IMMEDIATE');
+    isWriting = true;
 
     try {
         const result = work();
@@ -78,6 +86,8 @@ export const atomically = <T>(work: () => T): T => {
         }
 
         throw reason;
+    } finally {
+        isWriting = false;
     }
 };
 
