@@ -1,7 +1,7 @@
 import {parseArgs} from 'node:util';
 import {version} from '#/const';
 import {dueOf} from '#/services/due';
-import {prepare} from '#/services/journal';
+import {prepare} from '#/services/syntax';
 import {normalize} from '#/services/settings';
 import * as store from '#/services/store';
 import {formatTime, toClock, toKey} from '#/utils';

@@ -18,7 +18,7 @@ const useSearch = (text: string, revision: number) =>
             results: isEmpty(query) ? [] : store.search(query.terms, query.tag, query.priority),
         };
         // the revision is not read, it only says the database changed
-        // oxlint-disable-next-line react-hooks/exhaustive-deps
+        // oxlint-disable-next-line react-hooks/exhaustive-deps, react/memo-dependencies
     }, [text, revision]);
 
 export default useSearch;

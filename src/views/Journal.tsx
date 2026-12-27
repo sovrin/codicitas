@@ -14,7 +14,7 @@ import type {ViewProps} from '#/components/App';
 import {candidates, complete, ghost, tokenAt} from '#/services/completion';
 import {draft, draft as empty, insert} from '#/services/editor';
 import {edit, isNewline, isReply, line, planning, repeats} from '#/services/input';
-import {splitPrefixes} from '#/services/journal';
+import {splitPrefixes} from '#/services/syntax';
 import {firstPerson, firstReference, topicsIn} from '#/services/references';
 import {toClock, toHeadline} from '#/utils';
 
