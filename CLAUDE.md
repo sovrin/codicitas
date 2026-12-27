@@ -46,7 +46,10 @@ services. `#/` is the alias for `src/`.
   words); the date math behind due words is in `utils/time.ts`. Change the parser and the README
   syntax table together.
 - **The text of an entry is the truth.** Mentions are an index rebuilt from it (`store.ts`); never
-  store something that cannot be derived from the text and the fields.
+  store something that cannot be derived from the text and the fields. An automatic entry, written
+  from what the modules say you did, says all of it in its own text and fields and never points
+  at the activity it came from. What links the two lives outside the entry: `activity.entry_id`, and
+  the `automatic` table's record of what codi wrote, by which it tells an entry you changed.
 - **Migrations are append-only.** Add a step to `MIGRATIONS` in `store.ts`; never edit a shipped one.
 - **State, entries and rows are copied in memory, never mutated**: the reducer returns a new state, and
   a change to an entry goes to the store (`update`, by its id), from which the day is read again.

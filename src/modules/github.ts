@@ -1,7 +1,17 @@
 import {definer} from '#/services/definition';
-import {isNumbered} from '#/services/references';
+import {isNumbered, isTicket, topicsIn} from '#/services/references';
 import {masked} from '#/utils';
-import {type Answer, type Badge, type Check, type Module, Refused, type Settled} from './module';
+import {
+    type Activity,
+    type Answer,
+    type Badge,
+    type Check,
+    type Doing,
+    type Module,
+    Refused,
+    type Said,
+    type Settled,
+} from './module';
 import {template} from './templates';
 
 /**
@@ -358,6 +368,309 @@ export const check = async (
     };
 };
 
+/**
+ * The pull requests a search finds, a page at a time, with what was done to
+ * them. GitHub's search takes no more than 256 characters, so the
+ * repositories are picked from what it finds rather than named in it. Busy
+ * pull requests collect many reviews, every answer in a review's thread
+ * being one, so the account's own is looked for among a hundred.
+ */
+const ACTIVITY = `query ($query: String!, $after: String) {
+  viewer { login }
+  search(query: $query, type: ISSUE, first: 50, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ...pull }
+  }
+}
+
+fragment pull on PullRequest {
+  number
+  title
+  state
+  createdAt
+  mergedAt
+  closedAt
+  author { login }
+  mergedBy { login }
+  repository { owner { login } name }
+  reviews(last: 100) { nodes { id state submittedAt author { login } } }
+  commits(last: 50) {
+    nodes {
+      commit {
+        messageHeadline
+        authoredDate
+        authors(first: 5) { nodes { user { login } } }
+      }
+    }
+  }
+}`;
+
+/**
+ * How many pages of a search are read at most, so a look after a long while
+ * cannot go on asking.
+ */
+const PAGES = 10;
+
+type Pull = {
+    number?: number;
+    title: string;
+    state: 'OPEN' | 'CLOSED' | 'MERGED';
+    createdAt: string;
+    mergedAt: string | null;
+    closedAt: string | null;
+    author: {login: string} | null;
+    mergedBy: {login: string} | null;
+    repository: {owner: {login: string}; name: string};
+    reviews: {
+        nodes: {
+            id: string;
+            state: string;
+            submittedAt: string | null;
+            author: {login: string} | null;
+        }[];
+    };
+    commits: {
+        nodes: {
+            commit: {
+                messageHeadline: string;
+                authoredDate: string;
+                authors: {nodes: {user: {login: string} | null}[]};
+            };
+        }[];
+    };
+};
+
+type Searched = {
+    viewer: {login: string};
+    search: {pageInfo: {hasNextPage: boolean; endCursor: string | null}; nodes: Pull[]};
+};
+
+/**
+ * A moment as GitHub's search reads it, to the second.
+ *
+ * @param date
+ */
+const toSearch = (date: Date): string => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+/**
+ * What one pull request says was done with the account's work on it: opened,
+ * committed to, reviewed, merged or closed - merged or closed by whoever did,
+ * since either finishes what the account wrote. A commit counts when the
+ * account wrote it, or when GitHub cannot tell whose it is and the pull
+ * request is the account's. A commit is known by when it was written and what
+ * it says rather than by its hash, which a rebase changes.
+ *
+ * @param pull
+ * @param login the account
+ * @param key the pull request, resolved
+ * @param reference the pull request as the journal writes it
+ */
+const doneTo = (pull: Pull, login: string, key: string, reference: string): Activity[] => {
+    const same = (who: {login: string} | null) => who?.login.toLowerCase() === login.toLowerCase();
+    const mine = same(pull.author);
+    const title = pull.title.trim();
+    const found: Activity[] = [];
+
+    // a moment GitHub wrote wrong leaves that one thing out, not the look
+    const add = (id: string, when: string | null, kind: Doing, detail?: string) => {
+        const at = when ? new Date(when) : undefined;
+
+        if (at && !Number.isNaN(at.getTime())) {
+            found.push({
+                id: `${key}/${id}`,
+                at: at.toISOString(),
+                kind,
+                key,
+                reference,
+                title,
+                ...(detail ? {detail} : {}),
+            });
+        }
+    };
+
+    if (mine) {
+        add('opened', pull.createdAt, 'opened');
+    }
+
+    for (const {commit} of pull.commits.nodes) {
+        const users = commit.authors.nodes.map(({user}) => user).filter(Boolean);
+
+        if (users.some(same) || (users.length === 0 && mine)) {
+            add(
+                `commit/${commit.authoredDate}/${commit.messageHeadline}`,
+                commit.authoredDate,
+                'committed',
+                commit.messageHeadline,
+            );
+        }
+    }
+
+    for (const review of pull.reviews.nodes) {
+        // a pending review is one not sent yet
+        if (same(review.author) && review.state !== 'PENDING') {
+            add(
+                `review/${review.id}`,
+                review.submittedAt,
+                'reviewed',
+                review.state.toLowerCase().replaceAll('_', ' '),
+            );
+        }
+    }
+
+    if (pull.mergedAt && (mine || same(pull.mergedBy))) {
+        add('merged', pull.mergedAt, 'done');
+    } else if (pull.state === 'CLOSED' && mine) {
+        add('closed', pull.closedAt, 'dropped');
+    }
+
+    return found;
+};
+
+/**
+ * Every pull request a search finds, page by page, and who is asking.
+ *
+ * @param github
+ * @param query
+ * @param signal
+ * @param request
+ */
+const search = async (
+    github: GitHub,
+    query: string,
+    signal: AbortSignal | undefined,
+    request: typeof fetch,
+): Promise<{login: string; pulls: Pull[]}> => {
+    const pulls: Pull[] = [];
+    let login: string;
+    let after: string | null = null;
+
+    for (let page = 0; page < PAGES; page++) {
+        // each page starts where the one before ended
+        // oxlint-disable-next-line no-await-in-loop
+        const {data} = await post<Searched>(github, ACTIVITY, {query, after}, signal, request);
+
+        login = data?.viewer?.login;
+
+        if (!login || !data.search) {
+            throw new Error('GitHub could not answer');
+        }
+
+        pulls.push(...data.search.nodes);
+        after = data.search.pageInfo.endCursor;
+
+        if (!data.search.pageInfo.hasNextPage || !after) {
+            break;
+        }
+    }
+
+    return {login, pulls};
+};
+
+/**
+ * What was done with the token's account's work on pull requests of the
+ * repositories it was given, among those that changed since a moment: each
+ * once, however many of the searches found it.
+ *
+ * @param github
+ * @param since
+ * @param signal
+ * @param request fetch, or a stand-in for tests
+ */
+export const activity = async (
+    github: GitHub,
+    since: Date,
+    signal?: AbortSignal,
+    request: typeof fetch = fetch,
+): Promise<Activity[]> => {
+    const updated = `updated:>=${toSearch(since)}`;
+    const authored = await search(github, `is:pr author:@me ${updated}`, signal, request);
+    const reviewed = await search(github, `is:pr reviewed-by:@me ${updated}`, signal, request);
+    const {login} = authored;
+
+    // each repository by the short name it was first given, spelled as given
+    const aliases = new Map<string, {alias: string; repository: Repository}>();
+
+    for (const [alias, repository] of github.repositories) {
+        const name = `${repository.owner}/${repository.name}`.toLowerCase();
+
+        if (!aliases.has(name)) {
+            aliases.set(name, {alias, repository});
+        }
+    }
+
+    const found = new Map<string, Activity>();
+
+    // a search finds issues as well, which have none of this
+    for (const pull of [...authored.pulls, ...reviewed.pulls]) {
+        const known =
+            pull?.number &&
+            aliases.get(`${pull.repository.owner.login}/${pull.repository.name}`.toLowerCase());
+
+        if (known) {
+            const {alias, repository} = known;
+            const key = `${repository.owner}/${repository.name}#${pull.number}`;
+
+            for (const done of doneTo(pull, login, key, `${alias}#${pull.number}`)) {
+                found.set(done.id, done);
+            }
+        }
+    }
+
+    return [...found.values()];
+};
+
+/**
+ * How a review is said. Commented is the review GitHub counts every answer
+ * in a thread as, so it says no more than reviewed.
+ */
+const REVIEWED: Record<string, string> = {
+    approved: 'approved',
+    'changes requested': 'asked for changes on',
+};
+
+const commits = (count: number): string => (count === 1 ? 'a commit' : `${count} commits`);
+
+/**
+ * What was done to a pull request, said once, by what counts most: merged
+ * over closed over opened over pushed to, and a review only when nothing of
+ * the account's own was done to it - or the account approved and merged it.
+ * Merged is done, and so is a review, which is all there is to do to someone
+ * else's pull request.
+ *
+ * @param reference
+ * @param done
+ */
+export const said = (reference: string, done: Activity[]): Said => {
+    const has = (kind: Doing) => done.some((one) => one.kind === kind);
+    const review = done.findLast(({kind}) => kind === 'reviewed');
+    const reviewed = review && (REVIEWED[review.detail] ?? 'reviewed');
+    const pushed = done.filter(({kind}) => kind === 'committed').length;
+
+    if (has('done')) {
+        return {
+            text:
+                reviewed === 'approved'
+                    ? `approved and merged ${reference}`
+                    : `merged ${reference}`,
+            tag: 'done',
+        };
+    }
+
+    if (has('dropped')) {
+        return {text: `closed ${reference} without merging`, tag: 'note'};
+    }
+
+    if (has('opened')) {
+        return {text: `opened ${reference}`, tag: 'note'};
+    }
+
+    if (pushed > 0) {
+        return {text: `pushed ${commits(pushed)} to ${reference}`, tag: 'note'};
+    }
+
+    return {text: `${reviewed ?? 'worked on'} ${reference}`, tag: reviewed ? 'done' : 'note'};
+};
+
 const MINUTE = 60_000;
 
 /**
@@ -567,6 +880,7 @@ const github: Module<GitHubSettings> = {
                 resolve: (reference) => resolve(found, reference),
                 lookup: (key, signal) => lookup(found, key, signal),
                 check: (signal) => check(found, signal),
+                activity: (since, signal) => activity(found, since, signal),
                 link: (key) => {
                     const {owner, name, number} = partsOf(key);
 
@@ -582,6 +896,9 @@ const github: Module<GitHubSettings> = {
     badge: (status, {githubBadges}) => (githubBadges ? BADGES[status] : undefined),
     titles: ({githubTitles}) => githubTitles,
     settled: (status) => SETTLED[status],
+    said,
+    // a pull request that names a ticket in its title is part of that work
+    workOf: ({reference, title}) => topicsIn(title).find(isTicket) ?? reference,
 };
 
 export default github;

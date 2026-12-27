@@ -143,7 +143,8 @@ Press <kbd>?</kbd> in codicitas for all of them.
 | Tab width            | 2 or 4 spaces                                                                           |
 | Key hints            | shown or hidden, once you know them                                                     |
 | Colour-blind mode    | says with marks what is otherwise only a colour, like how a pull request's checks stand |
-| Sound on change      | rings the terminal's bell when Jira or GitHub says something changed, on or off         |
+| Sound on change      | rings the terminal's bell when a module says something changed, on or off               |
+| Automatic entries    | writes down what you do in your modules, one entry per piece of work, off or on         |
 
 </details>
 

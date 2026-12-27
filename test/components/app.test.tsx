@@ -145,6 +145,43 @@ const withColours = async (level: typeof chalk.level, check: () => Promise<void>
     }
 };
 
+/**
+ * A pull request merged on the day the tests open on, at a local
+ * time; merged is finished, so it is written down however late the
+ * clock is.
+ *
+ * @param hours
+ * @param minutes
+ */
+const merged = (hours = 10, minutes = 0) => {
+    store.saveActivity('github.com', [
+        {
+            id: `sovrin/sonotas#12/merged/${hours}`,
+            at: new Date(2026, 8, 24, hours, minutes).toISOString(),
+            kind: 'done',
+            key: 'sovrin/sonotas#12',
+            reference: 'legacy#12',
+            title: 'Fix login',
+        },
+    ]);
+};
+
+/**
+ * The notice comes a frame before the day is read again, so both
+ * are waited for.
+ *
+ * @param frame
+ */
+const wrote = (frame: () => string) => () =>
+    plain(frame()).includes('Wrote down') && plain(frame()).includes('merged legacy#12');
+
+const turnOn = () => {
+    store.saveSetting('github', true);
+    store.saveSetting('githubToken', 'secret');
+    store.saveSetting('githubRepositories', {legacy: 'sovrin/sonotas'});
+    store.saveSetting('activity', true);
+};
+
 describe('App', () => {
     let root: string;
 
@@ -1655,6 +1692,127 @@ describe('App', () => {
                 plain(lastFrame()),
                 /GitHub did not find legacy#99\. GitHub treats a repository/,
             );
+        });
+
+        describe('automatic entries', () => {
+            it('writes down what was done on opening, and says so', async () => {
+                turnOn();
+                merged();
+
+                const {lastFrame, unmount} = render(<App today={TODAY} />);
+
+                await until(wrote(lastFrame));
+
+                const frame = plain(lastFrame());
+
+                assert.match(frame, /10:00 ✓ merged legacy#12/);
+                assert.match(frame, /Wrote down what you did in an entry/);
+                assert.deepEqual(
+                    store.load(TODAY).map(({tag, text, time}) => [tag, text, time]),
+                    [['done', 'merged legacy#12', '10:00']],
+                );
+                unmount();
+            });
+
+            it('counts the entries it wrote', async () => {
+                turnOn();
+                merged();
+                store.saveActivity('github.com', [
+                    {
+                        id: 'sovrin/sonotas#13/merged',
+                        at: new Date(2026, 8, 24, 11, 0).toISOString(),
+                        kind: 'done',
+                        key: 'sovrin/sonotas#13',
+                        reference: 'legacy#13',
+                        title: 'Drop cookies',
+                    },
+                ]);
+
+                const {lastFrame, unmount} = render(<App today={TODAY} />);
+
+                await until(wrote(lastFrame));
+                assert.match(plain(lastFrame()), /Wrote down what you did in 2 entries/);
+                assert.equal(store.load(TODAY).length, 2);
+                unmount();
+            });
+
+            it('writes nothing while the setting is off, or no module speaks for it', async () => {
+                store.saveSetting('github', true);
+                store.saveSetting('githubToken', 'secret');
+                merged();
+
+                const off = render(<App today={TODAY} />);
+
+                await settle();
+                assert.doesNotMatch(plain(off.lastFrame()), /Wrote down|merged legacy#12/);
+                off.unmount();
+                store.saveSetting('github', false);
+                store.saveSetting('activity', true);
+
+                const mute = render(<App today={TODAY} />);
+
+                await settle();
+                assert.doesNotMatch(plain(mute.lastFrame()), /Wrote down|merged legacy#12/);
+                assert.deepEqual(store.load(TODAY), []);
+                assert.equal(store.unused().length, 1);
+                mute.unmount();
+            });
+
+            it('keeps the entry that was selected selected as the day is read again', async () => {
+                turnOn();
+                store.add(TODAY, {time: '08:00', tag: 'note', text: 'standup'});
+                store.add(TODAY, {time: '11:00', tag: 'note', text: 'lunch'});
+                merged();
+
+                const {lastFrame, unmount} = render(<App today={TODAY} />);
+
+                await until(wrote(lastFrame));
+
+                const frame = plain(lastFrame());
+
+                assert.match(
+                    frame,
+                    /08:00 • standup[\s\S]*10:00 ✓ merged legacy#12[\s\S]*11:00 • lunch/,
+                );
+                assert.match(frame, /▌ 11:00 . lunch/);
+                assert.doesNotMatch(frame, /▌ 10:00/);
+                unmount();
+            });
+
+            it('waits while an entry is being written, and writes once it is done', async () => {
+                turnOn();
+
+                const {stdin, lastFrame, unmount} = render(<App today={TODAY} />);
+
+                await settle();
+                // kept after the look on opening, so the next look is the one
+                // that starting to write would make, were it not paused
+                merged();
+                await type(stdin, 'i', 'half a thought');
+                await settle();
+
+                // what is being written stays as it is, and nothing is written
+                assert.deepEqual(store.load(TODAY), []);
+                assert.match(plain(lastFrame()), /half a thought/);
+                assert.doesNotMatch(plain(lastFrame()), /Wrote down/);
+
+                await type(stdin, '\r');
+                await until(wrote(lastFrame));
+
+                const frame = plain(lastFrame());
+
+                assert.match(frame, /10:00 ✓ merged legacy#12/);
+                assert.match(frame, /half a thought/);
+                assert.match(frame, /Wrote down what you did in an entry/);
+                assert.deepEqual(
+                    store
+                        .load(TODAY)
+                        .map(({text}) => text)
+                        .toSorted(),
+                    ['half a thought', 'merged legacy#12'],
+                );
+                unmount();
+            });
         });
     });
 });

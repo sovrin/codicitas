@@ -49,6 +49,59 @@ export type Check = {
 };
 
 /**
+ * What was done to something a module knows: a pull request opened, a commit
+ * pushed to it, a review given, a ticket moved on; done or dropped when that
+ * finished it.
+ */
+export type Doing = 'opened' | 'committed' | 'reviewed' | 'moved' | 'done' | 'dropped';
+
+/**
+ * One thing the signed in account did, or that finished what it did, like
+ * its pull request merged by a colleague, as a module found it.
+ */
+export type Activity = {
+    /**
+     * Its own under the module's scope, so finding it again keeps it once.
+     */
+    id: string;
+    /**
+     * When it happened, as an ISO instant.
+     */
+    at: string;
+    kind: Doing;
+    /**
+     * What it was done to, resolved, like sovrin/sonotas#12.
+     */
+    key: string;
+    /**
+     * The same as the journal writes it, like legacy#12.
+     */
+    reference: string;
+    /**
+     * The title of what it was done to, as it was when asked.
+     */
+    title: string;
+    /**
+     * What else there is to say, in a few words: a commit's headline, how a
+     * review went, the status a ticket was moved to.
+     */
+    detail?: string;
+};
+
+/**
+ * What was done to one reference, said for an entry, and the tag it calls
+ * for: done once something finished it, blocked while it is held up, a note
+ * while it goes on.
+ */
+export type Said = {
+    /**
+     * A few words that start with what was done, like "merged legacy#12".
+     */
+    text: string;
+    tag: 'done' | 'blocked' | 'note';
+};
+
+/**
  * A module set up and ready to be asked.
  */
 export type Source = {
@@ -76,6 +129,13 @@ export type Source = {
      * before anything is written. Throws as lookup does.
      */
     check: (signal?: AbortSignal) => Promise<Check>;
+    /**
+     * What the signed in account did to whatever changed since then, however
+     * long ago each thing was done: a commit made yesterday may only have
+     * been pushed now. Missing for a module that cannot tell. Throws as
+     * lookup does.
+     */
+    activity?: (since: Date, signal?: AbortSignal) => Promise<Activity[]>;
     /**
      * Where the reference can be opened.
      *
@@ -164,4 +224,18 @@ export type Module<S = Record<string, unknown>> = {
      * merging. Either steps back, so what is still open stands out.
      */
     settled?: (status: string) => Settled | undefined;
+    /**
+     * What was done to one of its references, in words, for an automatic
+     * entry; needed to write one from what it found the account did.
+     *
+     * @param reference as the journal writes it
+     * @param done in the order it was done
+     */
+    said?: (reference: string, done: Activity[]) => Said;
+    /**
+     * What piece of work a thing done belongs to, as the journal writes it,
+     * like the ticket a pull request's title names; its reference when
+     * missing.
+     */
+    workOf?: (done: Activity) => string;
 };

@@ -1,7 +1,16 @@
 import {definer} from '#/services/definition';
 import {isTicket} from '#/services/references';
-import {masked} from '#/utils';
-import {type Answer, type Check, type Module, Refused, type Settled} from './module';
+import {masked, toKey} from '#/utils';
+import {
+    type Activity,
+    type Answer,
+    type Check,
+    type Doing,
+    type Module,
+    Refused,
+    type Said,
+    type Settled,
+} from './module';
 import {template} from './templates';
 
 /**
@@ -210,6 +219,232 @@ export const check = async (
 const DAY = 24 * 60 * 60 * 1000;
 
 /**
+ * An account as Jira names one: by account id on Cloud, by name and key on
+ * Server and Data Center.
+ */
+type Person = {accountId?: unknown; name?: unknown; key?: unknown};
+
+/**
+ * Whether two accounts are one, by whatever both are named by.
+ *
+ * @param one
+ * @param other
+ */
+const isSame = (one: Person | undefined, other: Person): boolean =>
+    !!one &&
+    (['accountId', 'key', 'name'] as const).some(
+        (field) => typeof one[field] === 'string' && one[field] === other[field],
+    );
+
+type History = {
+    id?: unknown;
+    created?: unknown;
+    author?: Person;
+    items?: {field?: unknown; toString?: unknown}[];
+};
+
+type Issue = {
+    key?: unknown;
+    fields?: Fields & {
+        summary?: unknown;
+        created?: unknown;
+        reporter?: Person | null;
+        status?: {name?: unknown; statusCategory?: {key?: unknown}};
+    };
+    changelog?: {histories?: History[]};
+};
+
+/**
+ * A moment as Jira writes it, 2026-09-29T10:15:30.000+0200, as an ISO
+ * instant; undefined for anything else. The offset gains its colon, without
+ * which it is not one the standard knows.
+ *
+ * @param text
+ */
+const toInstant = (text: unknown): string | undefined => {
+    const date =
+        typeof text === 'string' ? new Date(text.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) : null;
+
+    return date && !Number.isNaN(date.getTime()) ? date.toISOString() : undefined;
+};
+
+/**
+ * What one ticket says the account did to it: wrote it, or moved it on,
+ * each move by the status it went to. A move to the status the ticket is
+ * still in, when that one finished it, is what finished it.
+ *
+ * @param issue
+ * @param me the account
+ */
+const doneTo = ({key, fields, changelog}: Issue, me: Person): Activity[] => {
+    const title = typeof fields?.summary === 'string' ? fields.summary.trim() : '';
+
+    if (typeof key !== 'string' || !title) {
+        return [];
+    }
+
+    const found: Activity[] = [];
+    const now = fields.status?.name;
+    const standing = statusOf(fields);
+    const created = toInstant(fields.created);
+
+    if (created && fields.reporter && isSame(fields.reporter, me)) {
+        found.push({id: `${key}/created`, at: created, kind: 'opened', key, reference: key, title});
+    }
+
+    for (const {id, created: when, author, items = []} of changelog?.histories ?? []) {
+        const at = toInstant(when);
+        // toString is the field Jira names it, and every object's method
+        // where Jira left it out
+        const moved = items.find(
+            (item) => item.field === 'status' && typeof item.toString === 'string',
+        );
+
+        if (
+            at &&
+            moved &&
+            isSame(author, me) &&
+            (typeof id === 'string' || typeof id === 'number')
+        ) {
+            const to = moved.toString as string;
+
+            found.push({
+                id: `${key}/${id}`,
+                at,
+                kind: to === now && standing !== 'open' ? standing : 'moved',
+                key,
+                reference: key,
+                title,
+                detail: to,
+            });
+        }
+    }
+
+    return found;
+};
+
+/**
+ * A page of a search: Cloud's says where the next one starts by a token,
+ * Server's and Data Center's by how many there are.
+ */
+type Page = {
+    issues?: Issue[];
+    nextPageToken?: unknown;
+    isLast?: unknown;
+    startAt?: unknown;
+    total?: unknown;
+};
+
+const PAGE = 50;
+
+/**
+ * How many pages of a search are read at most, so a look after a long while
+ * cannot go on asking.
+ */
+const PAGES = 10;
+
+/**
+ * What the account did to tickets it wrote or moved on since a moment, however
+ * long ago it did each thing. Jira reads the dates in a query in the
+ * account's own time zone, which need not be this one, so the query reaches
+ * back a day further than asked.
+ *
+ * Jira Cloud searches at /search/jql, Server and Data Center only at /search.
+ *
+ * @param jira
+ * @param since
+ * @param signal
+ * @param request fetch, or a stand-in for tests
+ */
+export const activity = async (
+    jira: Jira,
+    since: Date,
+    signal?: AbortSignal,
+    request: typeof fetch = fetch,
+): Promise<Activity[]> => {
+    const myself = await get(jira, '/rest/api/2/myself', signal, request);
+    const me = (myself.ok ? await myself.json().catch(() => ({})) : {}) as Person;
+
+    // with no one to tell the account's doing by, a look would find nothing
+    // and be taken for a quiet day
+    if (!(['accountId', 'key', 'name'] as const).some((field) => typeof me[field] === 'string')) {
+        throw new Error(`${jira.site} did not answer as Jira does`);
+    }
+
+    const day = toKey(new Date(since.getTime() - DAY));
+    const query = {
+        jql: `status CHANGED BY currentUser() AFTER "${day}" OR (reporter = currentUser() AND created >= "${day}") ORDER BY updated DESC`,
+        fields: 'summary,status,resolution,created,reporter',
+        expand: 'changelog',
+        maxResults: String(PAGE),
+    };
+    const ask = (path: string, next: Record<string, string>) =>
+        get(jira, `${path}?${new URLSearchParams({...query, ...next})}`, signal, request);
+    const issues: Issue[] = [];
+    let path = '/rest/api/2/search/jql';
+    let response = await ask(path, {});
+
+    if (response.status === 404) {
+        path = '/rest/api/2/search';
+        response = await ask(path, {});
+    }
+
+    for (let page = 1; ; page++) {
+        // each page is asked for once the one before says where it starts
+        // oxlint-disable-next-line no-await-in-loop
+        const found = (await response.json().catch(() => ({}))) as Page;
+
+        if (!response.ok || !Array.isArray(found.issues)) {
+            throw new Error(`${jira.site} did not answer as Jira does`);
+        }
+
+        issues.push(...found.issues);
+
+        const start = (typeof found.startAt === 'number' ? found.startAt : 0) + found.issues.length;
+        const next =
+            typeof found.nextPageToken === 'string' && found.isLast !== true
+                ? {nextPageToken: found.nextPageToken}
+                : typeof found.total === 'number' && start < found.total && found.issues.length > 0
+                  ? {startAt: String(start)}
+                  : undefined;
+
+        if (!next || page >= PAGES) {
+            break;
+        }
+
+        // oxlint-disable-next-line no-await-in-loop
+        response = await ask(path, next);
+    }
+
+    return issues.flatMap((issue) => doneTo(issue, me));
+};
+
+const MOVES = new Set<Doing>(['moved', 'done', 'dropped']);
+
+/**
+ * What was done to a ticket: written up, moved on to where it went last, or
+ * both. Done once that last move finished it, blocked while it went to a
+ * status that says so, as the usual workflows name theirs.
+ *
+ * @param reference
+ * @param done
+ */
+export const said = (reference: string, done: Activity[]): Said => {
+    const move = done.findLast(({kind}) => MOVES.has(kind));
+    const to = move?.detail ?? 'another status';
+    const text = done.some(({kind}) => kind === 'opened')
+        ? move
+            ? `wrote up ${reference} and moved it to ${to}`
+            : `wrote up ${reference}`
+        : `moved ${reference} to ${to}`;
+
+    return {
+        text,
+        tag: move && /block/i.test(to) ? 'blocked' : move?.kind === 'done' ? 'done' : 'note',
+    };
+};
+
+/**
  * An open ticket is looked at again after a day, one that is done after a
  * week. A title kept from before tickets had a status is asked for again at
  * once, for its status.
@@ -317,6 +552,7 @@ const jira: Module<JiraSettings> = {
     fresh,
     // done tickets fade, dropped ones are struck through as well
     settled: (status) => SETTLED[status],
+    said,
     connect: ({jiraSite, jiraEmail, jiraToken}, env) => {
         const found = jiraOf({site: jiraSite, email: jiraEmail, token: jiraToken}, env);
 
@@ -325,6 +561,7 @@ const jira: Module<JiraSettings> = {
                 scope: found.site,
                 lookup: (key, signal) => lookup(found, key, signal),
                 check: (signal) => check(found, signal),
+                activity: (since, signal) => activity(found, since, signal),
                 link: (key) => `${found.site}/browse/${key}`,
             }
         );

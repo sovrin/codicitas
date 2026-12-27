@@ -44,6 +44,10 @@ type Core = {
      * shows, like a pull request that was merged.
      */
     sound: boolean;
+    /**
+     * Whether what you do in the modules is kept and written down as entries.
+     */
+    activity: boolean;
 };
 
 /**
@@ -61,6 +65,7 @@ export const DEFAULTS: Settings = {
     hints: true,
     colourBlind: false,
     sound: true,
+    activity: false,
     ...defaults(),
 };
 
@@ -137,8 +142,16 @@ export const GENERAL: Definition<Settings>[] = [
         id: 'sound',
         label: 'Sound on change',
         description:
-            "Rings the terminal's bell when Jira or GitHub says something changed, like a pull request that was merged; the note in the status row appears either way.",
+            "Rings the terminal's bell when a module says something changed, like a pull request that was merged; the note in the status row appears either way.",
         values: [true, false],
+        format: (on) => (on ? 'on' : 'off'),
+    }),
+    define({
+        id: 'activity',
+        label: 'Automatic entries',
+        description:
+            'While codi is open, looks every few minutes at what you do in the modules you turned on, like pull requests merged or tickets moved on, and writes it down, one entry for each piece of work once it is finished or has gone quiet for half an hour. What you wrote yourself about the same work wins.',
+        values: [false, true],
         format: (on) => (on ? 'on' : 'off'),
     }),
 ];
