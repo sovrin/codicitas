@@ -226,17 +226,16 @@ const useModule = (
             .filter(({display}) => !display)
             .map(({id}) => settings[id as keyof Settings]),
     ]);
-    const source = useMemo(
-        () => (enabled ? module.connect(settings) : undefined),
-        // settings are read, but only the module's own say to set it up again
-        // oxlint-disable-next-line react/exhaustive-deps
-        [module, setup],
-    );
+    // settings are read, but only the module's own say to set it up again
+    /* oxlint-disable react-hooks/exhaustive-deps, react/memo-dependencies */
+    const source = useMemo(() => (enabled ? module.connect(settings) : undefined), [module, setup]);
+    /* oxlint-enable react-hooks/exhaustive-deps, react/memo-dependencies */
+
     // every reference of the module's in the journal, as written
     const references = useMemo(
         () => store.topics().filter(module.matches),
         // the revision is not read, it only says the database changed
-        // oxlint-disable-next-line react-hooks/exhaustive-deps
+        // oxlint-disable-next-line react-hooks/exhaustive-deps, react/memo-dependencies
         [module, revision],
     );
     // every answer, a null one for what the module did not know
@@ -492,7 +491,7 @@ const useModules = (settings: Settings, revision: number, checking = false): Mod
     const carried = useMemo(
         () => topicsIn(...store.openTodos().map(({text}) => text)),
         // the revision is not read, it only says the database changed
-        // oxlint-disable-next-line react-hooks/exhaustive-deps
+        // oxlint-disable-next-line react-hooks/exhaustive-deps, react/memo-dependencies
         [revision],
     );
     const wanted = useMemo(() => new Set([...visible, ...carried]), [visible, carried]);
@@ -500,7 +499,7 @@ const useModules = (settings: Settings, revision: number, checking = false): Mod
     // the modules are fixed when codi is built, so every render calls the
     // same hooks in the same order
     const modules = MODULES.map((module) =>
-        // oxlint-disable-next-line react/rules-of-hooks
+        // oxlint-disable-next-line react-hooks/rules-of-hooks, react/hooks
         useModule(module, settings, revision, wanted, checking),
     );
 

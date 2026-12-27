@@ -19,7 +19,7 @@ const useStandup = (today: string, revision: number) =>
 
         return {since, sections: standup(recent, backlog(store.openTodos(), today))};
         // the revision is not read, it only says the database changed
-        // oxlint-disable-next-line react-hooks/exhaustive-deps
+        // oxlint-disable-next-line react-hooks/exhaustive-deps, react/memo-dependencies
     }, [today, revision]);
 
 export default useStandup;
