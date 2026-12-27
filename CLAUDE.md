@@ -41,9 +41,10 @@ services. `#/` is the alias for `src/`.
 ## Rules that are easy to break
 
 - **The entry syntax** is `/tag !priority >due @time`, in any order, each at most once, at the start;
-  from the first word that is none of them on, the rest is text. It lives in `services/journal.ts`
-  (`splitTag`, `splitPriority`, `splitDue`, `splitTime`, `splitPrefixes`, `prepare`); due words resolve
-  in `utils/time.ts`. Change the parser and the README syntax table together.
+  from the first word that is none of them on, the rest is text. It lives in `services/syntax.ts` as
+  named unitas parsers (`splitPrefixes`, `splitFilters` for search, `prepare`, `resolveDue` for due
+  words); the date math behind due words is in `utils/time.ts`. Change the parser and the README
+  syntax table together.
 - **The text of an entry is the truth.** Mentions are an index rebuilt from it (`store.ts`); never
   store something that cannot be derived from the text and the fields. An automatic entry, written
   from what Jira and GitHub say you did, says all of it in its own text and fields and never points

@@ -10,7 +10,7 @@ import * as store from '#/services/store';
  */
 const useOpenTodos = (today: string, revision: number) =>
     // the revision is not read, it only says the database changed
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react-hooks/exhaustive-deps, react/memo-dependencies
     useMemo(() => backlog(store.openTodos(), today), [today, revision]);
 
 export default useOpenTodos;

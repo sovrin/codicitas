@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 import {backlog, dueOf, isPressing, leadOf} from '#/services/due';
 import type {Entry} from '#/services/journal';
-import {daysBetween, resolveDue} from '#/utils';
+import {daysBetween} from '#/utils';
 
 // a Thursday
 const TODAY = '2026-09-24';
@@ -17,47 +17,7 @@ const entry = (id: number, fields: Partial<Entry>): Entry => ({
     ...fields,
 });
 
-describe('resolveDue', () => {
-    it('takes a weekday by its name or the start of it, next week on the day itself', () => {
-        assert.equal(resolveDue('fri', TODAY), '2026-09-25');
-        assert.equal(resolveDue('friday', TODAY), '2026-09-25');
-        assert.equal(resolveDue('f', TODAY), '2026-09-25');
-        assert.equal(resolveDue('FRI', TODAY), '2026-09-25');
-        assert.equal(resolveDue('thu', TODAY), '2026-10-01');
-        assert.equal(resolveDue('wed', TODAY), '2026-09-30');
-        assert.equal(resolveDue('tu', TODAY), '2026-09-29');
-    });
-
-    it('takes today and tomorrow, but not a start that could be either', () => {
-        assert.equal(resolveDue('today', TODAY), TODAY);
-        assert.equal(resolveDue('tod', TODAY), TODAY);
-        assert.equal(resolveDue('tom', TODAY), '2026-09-25');
-        assert.equal(resolveDue('t', TODAY), undefined);
-        assert.equal(resolveDue('to', TODAY), undefined);
-        assert.equal(resolveDue('s', TODAY), undefined);
-    });
-
-    it('counts days and weeks from today', () => {
-        assert.equal(resolveDue('0d', TODAY), TODAY);
-        assert.equal(resolveDue('3d', TODAY), '2026-09-27');
-        assert.equal(resolveDue('2w', TODAY), '2026-10-08');
-    });
-
-    it('takes a date in whichever year comes next, the month either side', () => {
-        assert.equal(resolveDue('2oct', TODAY), '2026-10-02');
-        assert.equal(resolveDue('oct2', TODAY), '2026-10-02');
-        assert.equal(resolveDue('24sept', TODAY), TODAY);
-        assert.equal(resolveDue('1sep', TODAY), '2027-09-01');
-        assert.equal(resolveDue('29feb', TODAY), '2028-02-29');
-        assert.equal(resolveDue('2026-10-02', TODAY), '2026-10-02');
-    });
-
-    it('names no day for what is not one', () => {
-        for (const word of ['31feb', '2026-02-30', '2ma', 'soon', '=', '12', '']) {
-            assert.equal(resolveDue(word, TODAY), undefined, word);
-        }
-    });
-
+describe('daysBetween', () => {
     it('counts days between two days, either way', () => {
         assert.equal(daysBetween(TODAY, '2026-10-01'), 7);
         assert.equal(daysBetween(TODAY, '2026-09-21'), -3);
