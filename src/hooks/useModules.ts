@@ -305,7 +305,9 @@ const useModule = (
     }, [source]);
 
     // read when an answer comes in, so a new callback is not a new setup
-    told.current = onChange;
+    useEffect(() => {
+        told.current = onChange;
+    });
 
     const every = module.poll?.(settings);
 
