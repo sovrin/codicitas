@@ -48,6 +48,7 @@ const refreshed = (outcomes: [Module, Outcome | undefined][]): string => {
         .filter((outcome) => outcome.missing > 0)
         .map((outcome) => `${outcome.missing} not in ${outcome.module.name}`)
         .join(' and ');
+    const changed = done.reduce((sum, outcome) => sum + outcome.changed.length, 0);
     const failed = outcomes.flatMap(([{name}, outcome]) =>
         outcome?.result === 'refused'
             ? [`${name} turned the token down; check it under modules`]
@@ -58,7 +59,9 @@ const refreshed = (outcomes: [Module, Outcome | undefined][]): string => {
 
     return [
         ...(done.length > 0
-            ? [`Refreshed ${plural(total, noun)}${missing ? `, ${missing}` : ''}`]
+            ? [
+                  `Refreshed ${plural(total, noun)}${changed ? `, ${changed} changed` : ''}${missing ? `, ${missing}` : ''}`,
+              ]
             : []),
         ...failed,
     ].join('; ');

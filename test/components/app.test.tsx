@@ -1041,10 +1041,45 @@ describe('App', () => {
             const frame = plain(lastFrame());
 
             assert.match(frame, /ACME-4217\[Download times out\]/);
-            assert.match(frame, /Refreshed 2 tickets, 1 not in Jira/);
+            assert.match(frame, /Refreshed 2 tickets, 1 changed, 1 not in Jira/);
             assert.equal(asked.length, 2);
             assert.ok(!asked.some((url) => url.includes('OPS-9')));
         });
+
+        for (const [sound, rings] of [
+            [true, 1],
+            [false, 0],
+        ] as const) {
+            it(`rings the bell ${rings} time(s) when an answer changed, with sound ${sound}`, async () => {
+                store.saveSetting('jira', true);
+                store.saveSetting('jiraSite', 'acme.atlassian.net');
+                store.saveSetting('jiraToken', 'secret');
+                store.saveSetting('sound', sound);
+                store.saveTitle('https://acme.atlassian.net', 'ACME-4217', 'An old title', 'open');
+                store.add(TODAY, {time: '09:00', tag: 'done', text: 'shipped ACME-4217'});
+
+                const write = process.stdout.write;
+                let bells = 0;
+
+                process.stdout.write = ((chunk: string) => {
+                    bells += chunk === '\x07' ? 1 : 0;
+
+                    return true;
+                }) as typeof process.stdout.write;
+
+                try {
+                    const {stdin} = render(<App today={TODAY} />);
+
+                    await settle();
+                    await type(stdin, 'r');
+                    await settle();
+                } finally {
+                    process.stdout.write = write;
+                }
+
+                assert.equal(bells, rings);
+            });
+        }
 
         it('says so when there is nothing to refresh, or no Jira to ask', async () => {
             store.add(TODAY, {time: '09:00', tag: 'done', text: 'shipped ACME-4217'});

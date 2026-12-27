@@ -39,6 +39,11 @@ type Core = {
      * underline.
      */
     colourBlind: boolean;
+    /**
+     * Whether the bell rings when a module's answer changes what an entry
+     * shows, like a pull request that was merged.
+     */
+    sound: boolean;
 };
 
 /**
@@ -55,6 +60,7 @@ export const DEFAULTS: Settings = {
     indent: 2,
     hints: true,
     colourBlind: false,
+    sound: true,
     ...defaults(),
 };
 
@@ -125,6 +131,14 @@ export const GENERAL: Definition<Settings>[] = [
         description:
             "Says with marks what is otherwise only a colour: a pull request's checks as ✓ ✗ ● after it, rather than the colour of its underline.",
         values: [false, true],
+        format: (on) => (on ? 'on' : 'off'),
+    }),
+    define({
+        id: 'sound',
+        label: 'Sound on change',
+        description:
+            "Rings the terminal's bell when Jira or GitHub says something changed, like a pull request that was merged; the note in the status row appears either way.",
+        values: [true, false],
         format: (on) => (on ? 'on' : 'off'),
     }),
 ];

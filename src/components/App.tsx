@@ -1,7 +1,10 @@
-import React from 'react';
+import React, {useCallback} from 'react';
 import {ModulesContext, TintContext, useJournal, useModules, useNow, useSettings} from '#/hooks';
 import type {Journal as State} from '#/hooks/useJournal';
+import type {Change} from '#/hooks/useModules';
 import type {Preferences} from '#/hooks/useSettings';
+import type {Module} from '#/modules/module';
+import {ring} from '#/services/bell';
 import type {View} from '#/services/journal';
 import {toKey} from '#/utils';
 import Journal from '#/views/Journal';
@@ -27,6 +30,24 @@ const VIEWS: Record<View, (props: ViewProps) => React.JSX.Element> = {
     modules: Modules,
 };
 
+/**
+ * What the status row says when a module found a reference different: what
+ * it now is if its status changed, else that it was retitled; a count for
+ * several, so a busy poll does not scroll past.
+ *
+ * @param module
+ * @param changes
+ */
+const changed = ({name, noun}: Module, changes: Change[]): string => {
+    if (changes.length > 1) {
+        return `${name} changed ${changes.length} ${noun}s`;
+    }
+
+    const [{key, status, restatus}] = changes;
+
+    return restatus && status ? `${key} is now ${status}` : `${key} was retitled`;
+};
+
 type Props = {
     /**
      * Pins today, for tests; otherwise it follows the clock.
@@ -50,10 +71,22 @@ const App = ({today, tint}: Props) => {
     const now = useNow();
     const journal = useJournal(today ?? toKey(now));
     const preferences = useSettings();
+    const {dispatch} = journal;
+    const {sound} = preferences.settings;
     const modules = useModules(
         preferences.settings,
         journal.revision,
         journal.state.view === 'modules',
+        useCallback(
+            (module, changes) => {
+                dispatch({type: 'notice', text: changed(module, changes)});
+
+                if (sound) {
+                    ring();
+                }
+            },
+            [dispatch, sound],
+        ),
     );
     const Current = VIEWS[journal.state.view];
 
