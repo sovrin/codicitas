@@ -1,4 +1,5 @@
-import {type Priority, splitPriority, splitTag, type Tag} from './journal';
+import type {Priority, Tag} from './journal';
+import {splitFilters} from './syntax';
 
 export type Query = {
     tag?: Tag;
@@ -17,22 +18,7 @@ export type Query = {
  * @param text
  */
 export const parse = (text: string): Query => {
-    let rest = text.trimStart();
-    let tag: Tag | undefined;
-    let priority: Priority | undefined;
-
-    for (let round = 0; round < 2; round++) {
-        const tagged = tag ? undefined : splitTag(rest);
-        const ranked = priority ? undefined : splitPriority(rest);
-
-        if (tagged?.tag) {
-            ({tag, text: rest} = tagged);
-        } else if (ranked?.priority) {
-            ({priority, text: rest} = ranked);
-        } else {
-            break;
-        }
-    }
+    const {tag, priority, text: rest} = splitFilters(text.trimStart());
 
     return {
         tag,

@@ -3,19 +3,12 @@ import {describe, it} from 'node:test';
 import {
     count,
     type Entry,
-    extractTag,
-    findPriority,
-    findTag,
     initial,
+    type Intent,
     listDays,
     markOf,
-    prepare,
     rank,
     reducer,
-    splitDue,
-    splitPrefixes,
-    splitPriority,
-    splitTime,
     type State,
     stepDay,
     toggle,
@@ -100,6 +93,23 @@ describe('reducer', () => {
         assert.equal(next.index, 0);
         assert.equal(next.mode.kind, 'normal');
     });
+
+    const strays: Intent[] = [
+        {type: 'compose.draft', draft: {buffer: 'x', cursor: 1}},
+        {type: 'compose.pick', delta: 1},
+        {type: 'compose.tag', delta: 1},
+        {type: 'move.step', delta: -1},
+        {type: 'move.today'},
+        {type: 'due.step', delta: 1},
+        {type: 'due.today'},
+        {type: 'due.clear'},
+    ];
+
+    for (const intent of strays) {
+        it(`ignores ${intent.type} outside its mode`, () => {
+            assert.equal(reducer(opened, intent), opened);
+        });
+    }
 });
 
 describe('views', () => {
@@ -157,6 +167,14 @@ describe('stepDay', () => {
         assert.equal(stepDay(days, '2026-09-20', 1), '2026-09-20');
         assert.equal(stepDay(days, '2026-09-24', -1), '2026-09-24');
     });
+
+    it('steps from the newest day when the day is not listed', () => {
+        assert.equal(stepDay(days, '2026-09-23', 1), '2026-09-22');
+    });
+
+    it('stays where it is when there are no days', () => {
+        assert.equal(stepDay([], '2026-09-24', 1), '2026-09-24');
+    });
 });
 
 describe('toggle', () => {
@@ -176,157 +194,13 @@ describe('count', () => {
     });
 });
 
-describe('findTag', () => {
-    it('takes a tag by name, in any case', () => {
-        assert.equal(findTag('todo'), 'todo');
-        assert.equal(findTag('TIL'), 'til');
-    });
-
-    it('takes the start of exactly one tag', () => {
-        assert.equal(findTag('d'), 'done');
-        assert.equal(findTag('bl'), 'blocked');
-        assert.equal(findTag('to'), 'todo');
-    });
-
-    it('refuses an ambiguous or unknown word', () => {
-        assert.equal(findTag('t'), undefined);
-        assert.equal(findTag('etc'), undefined);
-    });
-});
-
-describe('extractTag', () => {
-    it('reads the tag off the start and drops it from the text', () => {
-        assert.deepEqual(extractTag('/todo call the bank', 'note'), {
-            tag: 'todo',
-            text: 'call the bank',
-        });
-    });
-
-    it('works across a line break', () => {
-        assert.deepEqual(extractTag('/b\nwaiting on ops', 'note'), {
-            tag: 'blocked',
-            text: 'waiting on ops',
-        });
-    });
-
-    it('leaves text that does not start with a tag alone', () => {
-        assert.deepEqual(extractTag('/etc/hosts was wrong', 'note'), {
-            tag: 'note',
-            text: '/etc/hosts was wrong',
-        });
-        assert.deepEqual(extractTag('/t is ambiguous', 'meet'), {
-            tag: 'meet',
-            text: '/t is ambiguous',
-        });
-        assert.deepEqual(extractTag('fix /todo later', 'note'), {
-            tag: 'note',
-            text: 'fix /todo later',
-        });
-    });
-});
-
-describe('prepare', () => {
-    it('reads the tag off and keeps the first line indented', () => {
-        assert.deepEqual(prepare('\n\n/d shipped\n', 'note'), {tag: 'done', text: 'shipped'});
-        assert.deepEqual(prepare('\n  indented\n  more\n\n', 'note'), {
-            tag: 'note',
-            text: '  indented\n  more',
-        });
-    });
-
-    it('gives nothing for text that is only a tag or blank', () => {
-        assert.equal(prepare('/todo', 'note'), undefined);
-        assert.equal(prepare(' \n \n', 'note'), undefined);
-    });
-});
-
-describe('splitTime', () => {
-    it('reads an @time at the start, in any of its shapes', () => {
-        assert.deepEqual(splitTime('@10:30 fixed it'), {time: '10:30', text: 'fixed it'});
-        assert.deepEqual(splitTime('@9:05 standup'), {time: '09:05', text: 'standup'});
-        assert.deepEqual(splitTime('@1745 wrap up'), {time: '17:45', text: 'wrap up'});
-    });
-
-    it('reads a 12 hour time too, with or without minutes', () => {
-        assert.deepEqual(splitTime('@10:30pm deploy'), {time: '22:30', text: 'deploy'});
-        assert.deepEqual(splitTime('@9:05am standup'), {time: '09:05', text: 'standup'});
-        assert.deepEqual(splitTime('@10pm wrap up'), {time: '22:00', text: 'wrap up'});
-        assert.deepEqual(splitTime('@930p call'), {time: '21:30', text: 'call'});
-        assert.deepEqual(splitTime('@10:30PM loud'), {time: '22:30', text: 'loud'});
-    });
-
-    it('knows midnight and noon', () => {
-        assert.equal(splitTime('@12:15am x').time, '00:15');
-        assert.equal(splitTime('@12pm x').time, '12:00');
-        assert.equal(splitTime('@12am x').time, '00:00');
-    });
-
-    it('lets pm agree with a 24 hour time, but not am', () => {
-        assert.equal(splitTime('@22:30pm x').time, '22:30');
-        assert.deepEqual(splitTime('@22:30am x'), {text: '@22:30am x'});
-        assert.deepEqual(splitTime('@13am x'), {text: '@13am x'});
-        assert.deepEqual(splitTime('@0pm x'), {text: '@0pm x'});
-    });
-
-    it('does not take a bare hour, or a word after the time, for a time', () => {
-        assert.deepEqual(splitTime('@10 things'), {text: '@10 things'});
-        assert.deepEqual(splitTime('@10:30 pm review'), {time: '10:30', text: 'pm review'});
-        assert.deepEqual(splitTime('@10:30pmx no'), {text: '@10:30pmx no'});
-    });
-
-    it('leaves what is not a time as text', () => {
-        assert.deepEqual(splitTime('@25:00 nope'), {text: '@25:00 nope'});
-        assert.deepEqual(splitTime('@ops ping'), {text: '@ops ping'});
-        assert.deepEqual(splitTime('meet @10:30'), {text: 'meet @10:30'});
-    });
-});
-
-describe('splitPrefixes', () => {
-    it('takes a tag and a time in either order', () => {
-        assert.deepEqual(splitPrefixes('/done @10:30 fixed it'), {
-            tag: 'done',
-            time: '10:30',
-            text: 'fixed it',
-        });
-        assert.deepEqual(splitPrefixes('@10:30 /done fixed it'), {
-            tag: 'done',
-            time: '10:30',
-            text: 'fixed it',
-        });
-    });
-
-    it('keeps a colleague at the start as text, telling it from a time', () => {
-        assert.deepEqual(splitPrefixes('@anna paired on #auth'), {
-            tag: undefined,
-            time: undefined,
-            text: '@anna paired on #auth',
-        });
-        assert.deepEqual(splitPrefixes('@10:30 @anna paired'), {
-            tag: undefined,
-            time: '10:30',
-            text: '@anna paired',
-        });
-    });
-
-    it('takes each once', () => {
-        assert.deepEqual(splitPrefixes('/done /todo x'), {
-            tag: 'done',
-            time: undefined,
-            text: '/todo x',
-        });
-    });
-
-    it('carries the time through prepare', () => {
-        assert.deepEqual(prepare('@9:30 /todo ask ops', 'note'), {
-            tag: 'todo',
-            text: 'ask ops',
-            time: '09:30',
-        });
-        assert.equal(prepare('@9:30', 'note'), undefined);
-    });
-});
-
 describe('moving', () => {
+    it('has nothing to move on an empty day', () => {
+        const empty = initial('2026-09-24');
+
+        assert.equal(reducer(empty, {type: 'move.open'}), empty);
+    });
+
     it('offers the day before, never past today, and today on t', () => {
         const moving = reducer(opened, {type: 'move.open'});
 
@@ -362,36 +236,6 @@ describe('today', () => {
 });
 
 describe('priority', () => {
-    it('names a priority by any unambiguous start', () => {
-        assert.equal(findPriority('critical'), 4);
-        assert.equal(findPriority('c'), 4);
-        assert.equal(findPriority('H'), 3);
-        assert.equal(findPriority('m'), 2);
-        assert.equal(findPriority('low'), 1);
-        assert.equal(findPriority('urgent'), undefined);
-    });
-
-    it('reads a !priority at the start only', () => {
-        assert.deepEqual(splitPriority('!h review'), {priority: 3, text: 'review'});
-        assert.deepEqual(splitPriority('wow! nice'), {text: 'wow! nice'});
-        assert.deepEqual(splitPriority('!important note'), {text: '!important note'});
-    });
-
-    it('combines with a tag and a time, in any order', () => {
-        assert.deepEqual(splitPrefixes('!c /todo @9:30 hotfix'), {
-            tag: 'todo',
-            time: '09:30',
-            priority: 4,
-            text: 'hotfix',
-        });
-        assert.deepEqual(prepare('/todo !l someday', 'note'), {
-            tag: 'todo',
-            text: 'someday',
-            priority: 1,
-        });
-        assert.deepEqual(prepare('/todo plain', 'note'), {tag: 'todo', text: 'plain'});
-    });
-
     it('steps up and down, stopping at either end, mid when unset', () => {
         const todo: Entry = {id: 1, time: '09:00', tag: 'todo', text: 'x'};
 
@@ -413,36 +257,6 @@ describe('priority', () => {
 describe('due dates', () => {
     // a Thursday
     const today = '2026-09-24';
-
-    it('takes a >day at the start, counted from today', () => {
-        assert.deepEqual(splitDue('>fri send the report', today), {
-            due: '2026-09-25',
-            text: 'send the report',
-        });
-        assert.deepEqual(splitDue('>2oct', today), {due: '2026-10-02', text: ''});
-    });
-
-    it('leaves what names no day as text, a quote among them', () => {
-        assert.deepEqual(splitDue('> quoted', today), {text: '> quoted'});
-        assert.deepEqual(splitDue('>=5 retries', today), {text: '>=5 retries'});
-        assert.deepEqual(splitDue('ship >fri', today), {text: 'ship >fri'});
-    });
-
-    it('comes in any order with the other prefixes', () => {
-        assert.deepEqual(splitPrefixes('>fri !h /todo @10:30 review', today), {
-            tag: 'todo',
-            time: '10:30',
-            priority: 3,
-            due: '2026-09-25',
-            text: 'review',
-        });
-        assert.deepEqual(prepare('/todo >tom call the bank', 'note', today), {
-            tag: 'todo',
-            text: 'call the bank',
-            due: '2026-09-25',
-        });
-        assert.equal('due' in prepare('/todo call the bank', 'note', today), false);
-    });
 
     it("chooses a todo's due date from where it stands, never before today", () => {
         const todo: Entry = {id: 1, time: '09:00', tag: 'todo', text: 'x'};

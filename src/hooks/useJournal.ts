@@ -5,13 +5,13 @@ import {
     initial,
     type Intent,
     listDays,
-    prepare,
     PRIORITIES,
     rank,
     reducer,
     stepDay,
     toggle as flip,
 } from '#/services/journal';
+import {prepare} from '#/services/syntax';
 import * as store from '#/services/store';
 import {quote, toClock, toHeadline, toKey} from '#/utils';
 
