@@ -1,7 +1,7 @@
 import {SEARCH_LIMIT} from '#/const';
 import {type Entry, MID, type Priority, type Tag, TAGS} from '../journal';
 import type {Kind} from '../references';
-import {db} from './database';
+import {atomically, db} from './database';
 import {index} from './mentions';
 
 type Row = {
@@ -158,33 +158,35 @@ export const restore = ({
     due,
     createdAt,
     updatedAt,
-}: Stored): void => {
-    db()
-        .prepare(
-            'INSERT INTO entries (id, day, time, tag, text, priority, due, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        )
-        .run(id, day, time, tag, text, priority ?? null, due ?? null, createdAt, updatedAt);
+}: Stored): void =>
+    atomically(() => {
+        db()
+            .prepare(
+                'INSERT INTO entries (id, day, time, tag, text, priority, due, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            )
+            .run(id, day, time, tag, text, priority ?? null, due ?? null, createdAt, updatedAt);
 
-    index(db(), id, text);
-};
+        index(db(), id, text);
+    });
 
 /**
  *
  * @param day
  * @param entry
  */
-export const add = (day: string, {time, tag, text, priority, due}: Omit<Entry, 'id'>): number => {
-    const {lastInsertRowid} = db()
-        .prepare(
-            'INSERT INTO entries (day, time, tag, text, priority, due) VALUES (?, ?, ?, ?, ?, ?)',
-        )
-        .run(day, time, tag, text, priority ?? null, due ?? null);
-    const id = Number(lastInsertRowid);
+export const add = (day: string, {time, tag, text, priority, due}: Omit<Entry, 'id'>): number =>
+    atomically(() => {
+        const {lastInsertRowid} = db()
+            .prepare(
+                'INSERT INTO entries (day, time, tag, text, priority, due) VALUES (?, ?, ?, ?, ?, ?)',
+            )
+            .run(day, time, tag, text, priority ?? null, due ?? null);
+        const id = Number(lastInsertRowid);
 
-    index(db(), id, text);
+        index(db(), id, text);
 
-    return id;
-};
+        return id;
+    });
 
 type Change = Pick<Entry, 'tag' | 'text'> & {
     time?: string;
@@ -205,23 +207,24 @@ type Change = Pick<Entry, 'tag' | 'text'> & {
  * @param id
  * @param change
  */
-export const update = (id: number, {tag, text, time, priority, due}: Change): void => {
-    db()
-        .prepare(
-            `UPDATE entries SET tag = ?, text = ?, time = COALESCE(?, time), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`,
-        )
-        .run(tag, text, time ?? null, id);
+export const update = (id: number, {tag, text, time, priority, due}: Change): void =>
+    atomically(() => {
+        db()
+            .prepare(
+                `UPDATE entries SET tag = ?, text = ?, time = COALESCE(?, time), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`,
+            )
+            .run(tag, text, time ?? null, id);
 
-    if (priority !== undefined) {
-        db().prepare('UPDATE entries SET priority = ? WHERE id = ?').run(priority, id);
-    }
+        if (priority !== undefined) {
+            db().prepare('UPDATE entries SET priority = ? WHERE id = ?').run(priority, id);
+        }
 
-    if (due !== undefined) {
-        db().prepare('UPDATE entries SET due = ? WHERE id = ?').run(due, id);
-    }
+        if (due !== undefined) {
+            db().prepare('UPDATE entries SET due = ? WHERE id = ?').run(due, id);
+        }
 
-    index(db(), id, text);
-};
+        index(db(), id, text);
+    });
 
 /**
  * Moves an entry to another day, keeping its time.
