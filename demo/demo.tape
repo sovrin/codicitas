@@ -41,7 +41,7 @@ Sleep 1s
 
 Hide
 Ctrl+B
-Type@1ms `:set -g @caption "  today, down one line  ·  titles and checks arrive from Jira and GitHub  "`
+Type@1ms `:set -g @caption "  today, down one line  ·  what you merged and moved is already written down  "`
 Enter
 Sleep 150ms
 Show
