@@ -51,6 +51,10 @@ services. `#/` is the alias for `src/`.
   at the activity it came from. What links the two lives outside the entry: `activity.entry_id`, and
   the `automatic` table's record of what codi wrote, by which it tells an entry you changed.
 - **Migrations are append-only.** Add a step to `MIGRATIONS` in `store/migrations.ts`; never edit a shipped one.
+  Bring `store/schema.ts` along, which is what the queries are checked against.
+- **Kysely builds queries, `node:sqlite` runs them**, through `all`, `first` and `run` in
+  `store/query.ts`. Never call `execute`: it is asynchronous, and the hooks read while rendering.
+  It is bundled into `dist`, since loading its many files would double the time `codi` takes to start.
 - **State, entries and rows are copied in memory, never mutated**: the reducer returns a new state, and
   a change to an entry goes to the store (`update`, by its id), from which the day is read again.
 - **What is in backticks is code**, and never a reference, a mention or a title. Look for references

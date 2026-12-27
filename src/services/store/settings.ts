@@ -1,4 +1,4 @@
-import {db} from './database';
+import {all, queries, run} from './query';
 
 /**
  * Every stored setting, as stored. Values are JSON, so a number stays a
@@ -6,9 +6,7 @@ import {db} from './database';
  */
 export const loadSettings = (): Record<string, unknown> =>
     Object.fromEntries(
-        (
-            db().prepare('SELECT key, value FROM settings').all() as {key: string; value: string}[]
-        ).map(({key, value}) => {
+        all(queries.selectFrom('settings').select(['key', 'value'])).map(({key, value}) => {
             try {
                 return [key, JSON.parse(value)];
             } catch {
@@ -23,9 +21,12 @@ export const loadSettings = (): Record<string, unknown> =>
  * @param value
  */
 export const saveSetting = (key: string, value: unknown): void => {
-    db()
-        .prepare(
-            'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
-        )
-        .run(key, JSON.stringify(value));
+    run(
+        queries
+            .insertInto('settings')
+            .values({key, value: JSON.stringify(value)})
+            .onConflict((conflict) =>
+                conflict.column('key').doUpdateSet(({ref}) => ({value: ref('excluded.value')})),
+            ),
+    );
 };

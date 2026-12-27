@@ -1,19 +1,15 @@
+import {sql} from 'kysely';
 import {SEARCH_LIMIT} from '#/const';
 import {type Entry, MID, type Priority, type Tag, TAGS} from '../journal';
 import type {Kind} from '../references';
 import {atomically, db} from './database';
 import {index} from './mentions';
+import {all, first, NOW, queries, run} from './query';
+import type {Schema} from './schema';
 
-type Row = {
-    id: number;
-    time: string;
-    tag: string;
-    text: string;
-    priority: number | null;
-    due: string | null;
-};
+const COLUMNS = ['id', 'time', 'tag', 'text', 'priority', 'due'] as const;
 
-const COLUMNS = 'id, time, tag, text, priority, due';
+type Row = Pick<Schema['entries'], (typeof COLUMNS)[number]>;
 
 const toEntry = ({id, time, tag, text, priority, due}: Row): Entry => ({
     id,
@@ -30,9 +26,9 @@ const toEntry = ({id, time, tag, text, priority, due}: Row): Entry => ({
  * Every day that has at least one entry, newest first.
  */
 export const days = (): string[] =>
-    (
-        db().prepare('SELECT DISTINCT day FROM entries ORDER BY day DESC').all() as {day: string}[]
-    ).map(({day}) => day);
+    all(queries.selectFrom('entries').select('day').distinct().orderBy('day', 'desc')).map(
+        ({day}) => day,
+    );
 
 /**
  *
@@ -40,10 +36,13 @@ export const days = (): string[] =>
  */
 export const load = (day: string): Entry[] =>
     // by time, so an entry written down late still lands where it happened
-    (
-        db()
-            .prepare(`SELECT ${COLUMNS} FROM entries WHERE day = ? ORDER BY time, id`)
-            .all(day) as Row[]
+    all(
+        queries
+            .selectFrom('entries')
+            .select(COLUMNS)
+            .where('day', '=', day)
+            .orderBy('time')
+            .orderBy('id'),
     ).map(toEntry);
 
 /**
@@ -52,9 +51,12 @@ export const load = (day: string): Entry[] =>
  * @param day
  */
 export const previousDay = (day: string): string | undefined => {
-    const {previous} = db()
-        .prepare('SELECT MAX(day) AS previous FROM entries WHERE day < ?')
-        .get(day) as {previous: string | null};
+    const {previous} = first(
+        queries
+            .selectFrom('entries')
+            .select(({fn}) => fn.max('day').as('previous'))
+            .where('day', '<', day),
+    );
 
     return previous ?? undefined;
 };
@@ -68,6 +70,11 @@ export type Found = Entry & {day: string};
 export type Stored = Found & {createdAt: string; updatedAt: string};
 
 const escape = (term: string): string => term.replace(/[\\%_]/g, (char) => `\\${char}`);
+
+/**
+ * How much an entry matters, one without a priority counting as mid.
+ */
+const RANK = sql<number>`COALESCE(priority, ${sql.lit(MID)})`;
 
 /**
  * Entries holding every term, newest first. LIKE is case insensitive for
@@ -85,27 +92,27 @@ export const search = (
     priority?: Priority,
     limit = SEARCH_LIMIT,
 ): Found[] => {
-    const conditions = terms.map(() => `text LIKE ? ESCAPE '\\'`);
-    const values: (string | number)[] = terms.map((term) => `%${escape(term)}%`);
+    let query = queries
+        .selectFrom('entries')
+        .select([...COLUMNS, 'day'])
+        .orderBy('day', 'desc')
+        .orderBy('time', 'desc')
+        .orderBy('id', 'desc')
+        .limit(limit);
+
+    for (const term of terms) {
+        query = query.where(sql<boolean>`text LIKE ${`%${escape(term)}%`} ESCAPE '\\'`);
+    }
 
     if (tag) {
-        conditions.push('tag = ?');
-        values.push(tag);
+        query = query.where('tag', '=', tag);
     }
 
     if (priority) {
-        conditions.push(`COALESCE(priority, ${MID}) = ?`);
-        values.push(priority);
+        query = query.where(RANK, '=', priority);
     }
 
-    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const rows = db()
-        .prepare(
-            `SELECT ${COLUMNS}, day FROM entries ${where} ORDER BY day DESC, time DESC, id DESC LIMIT ?`,
-        )
-        .all(...values, limit) as (Row & {day: string})[];
-
-    return rows.map((row) => ({...toEntry(row), day: row.day}));
+    return all(query).map((row) => ({...toEntry(row), day: row.day}));
 };
 
 /**
@@ -114,12 +121,15 @@ export const search = (
  * due comes first once sorted as a backlog, which needs to know what day it is.
  */
 export const openTodos = (): Found[] =>
-    (
-        db()
-            .prepare(
-                `SELECT ${COLUMNS}, day FROM entries WHERE tag = 'todo' ORDER BY COALESCE(priority, ${MID}) DESC, day, time, id`,
-            )
-            .all() as (Row & {day: string})[]
+    all(
+        queries
+            .selectFrom('entries')
+            .select([...COLUMNS, 'day'])
+            .where('tag', '=', 'todo')
+            .orderBy(RANK, 'desc')
+            .orderBy('day')
+            .orderBy('time')
+            .orderBy('id'),
     ).map((row) => ({...toEntry(row), day: row.day}));
 
 /**
@@ -127,11 +137,12 @@ export const openTodos = (): Found[] =>
  * @param id
  */
 export const get = (id: number): Stored | undefined => {
-    const row = db()
-        .prepare(
-            `SELECT ${COLUMNS}, day, created_at AS createdAt, updated_at AS updatedAt FROM entries WHERE id = ?`,
-        )
-        .get(id) as (Row & {day: string; createdAt: string; updatedAt: string}) | undefined;
+    const row = first(
+        queries
+            .selectFrom('entries')
+            .select([...COLUMNS, 'day', 'created_at as createdAt', 'updated_at as updatedAt'])
+            .where('id', '=', id),
+    );
 
     if (!row) {
         return undefined;
@@ -154,17 +165,25 @@ export const restore = ({
     time,
     tag,
     text,
-    priority,
-    due,
+    priority = null,
+    due = null,
     createdAt,
     updatedAt,
 }: Stored): void =>
     atomically(() => {
-        db()
-            .prepare(
-                'INSERT INTO entries (id, day, time, tag, text, priority, due, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            )
-            .run(id, day, time, tag, text, priority ?? null, due ?? null, createdAt, updatedAt);
+        run(
+            queries.insertInto('entries').values({
+                id,
+                day,
+                time,
+                tag,
+                text,
+                priority,
+                due,
+                created_at: createdAt,
+                updated_at: updatedAt,
+            }),
+        );
 
         index(db(), id, text);
     });
@@ -174,13 +193,25 @@ export const restore = ({
  * @param day
  * @param entry
  */
-export const add = (day: string, {time, tag, text, priority, due}: Omit<Entry, 'id'>): number =>
+export const add = (
+    day: string,
+    {time, tag, text, priority = null, due = null}: Omit<Entry, 'id'>,
+): number =>
     atomically(() => {
-        const {lastInsertRowid} = db()
-            .prepare(
-                'INSERT INTO entries (day, time, tag, text, priority, due) VALUES (?, ?, ?, ?, ?, ?)',
-            )
-            .run(day, time, tag, text, priority ?? null, due ?? null);
+        const {lastInsertRowid} = run(
+            queries.insertInto('entries').values({
+                // the next free one
+                id: null,
+                day,
+                time,
+                tag,
+                text,
+                priority,
+                due,
+                created_at: NOW,
+                updated_at: NOW,
+            }),
+        );
         const id = Number(lastInsertRowid);
 
         index(db(), id, text);
@@ -209,19 +240,13 @@ type Change = Pick<Entry, 'tag' | 'text'> & {
  */
 export const update = (id: number, {tag, text, time, priority, due}: Change): void =>
     atomically(() => {
-        db()
-            .prepare(
-                `UPDATE entries SET tag = ?, text = ?, time = COALESCE(?, time), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`,
-            )
-            .run(tag, text, time ?? null, id);
-
-        if (priority !== undefined) {
-            db().prepare('UPDATE entries SET priority = ? WHERE id = ?').run(priority, id);
-        }
-
-        if (due !== undefined) {
-            db().prepare('UPDATE entries SET due = ? WHERE id = ?').run(due, id);
-        }
+        // what is undefined is left out of the statement, and so left alone
+        run(
+            queries
+                .updateTable('entries')
+                .set({tag, text, time, priority, due, updated_at: NOW})
+                .where('id', '=', id),
+        );
 
         index(db(), id, text);
     });
@@ -233,11 +258,7 @@ export const update = (id: number, {tag, text, time, priority, due}: Change): vo
  * @param day
  */
 export const move = (id: number, day: string): void => {
-    db()
-        .prepare(
-            `UPDATE entries SET day = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`,
-        )
-        .run(day, id);
+    run(queries.updateTable('entries').set({day, updated_at: NOW}).where('id', '=', id));
 };
 
 /**
@@ -245,7 +266,7 @@ export const move = (id: number, day: string): void => {
  * @param id
  */
 export const remove = (id: number): void => {
-    db().prepare('DELETE FROM entries WHERE id = ?').run(id);
+    run(queries.deleteFrom('entries').where('id', '=', id));
 };
 
 /**
@@ -256,16 +277,19 @@ export const remove = (id: number): void => {
  * @param kind
  */
 export const known = (kind: Kind): string[] =>
-    (
-        db()
-            .prepare(`
-        SELECT m.name, COUNT(*) AS uses, MAX(e.day || ' ' || e.time) AS last
-        FROM mentions m JOIN entries e ON e.id = m.entry_id
-        WHERE m.kind = ?
-        GROUP BY m.name COLLATE NOCASE
-        ORDER BY uses DESC, last DESC
-    `)
-            .all(kind) as {name: string}[]
+    all(
+        queries
+            .selectFrom('mentions as m')
+            .innerJoin('entries as e', 'e.id', 'm.entry_id')
+            .select(({fn}) => [
+                'm.name',
+                fn.countAll().as('uses'),
+                sql`MAX(e.day || ' ' || e.time)`.as('last'),
+            ])
+            .where('m.kind', '=', kind)
+            .groupBy(sql`m.name COLLATE NOCASE`)
+            .orderBy('uses', 'desc')
+            .orderBy('last', 'desc'),
     ).map(({name}) => name);
 
 /**
@@ -273,8 +297,6 @@ export const known = (kind: Kind): string[] =>
  * from.
  */
 export const topics = (): string[] =>
-    (
-        db().prepare("SELECT DISTINCT name FROM mentions WHERE kind = 'topic'").all() as {
-            name: string;
-        }[]
-    ).map(({name}) => name);
+    all(queries.selectFrom('mentions').select('name').distinct().where('kind', '=', 'topic')).map(
+        ({name}) => name,
+    );

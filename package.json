@@ -24,7 +24,7 @@
   "type": "module",
   "scripts": {
     "start": "tsx src/cli.ts",
-    "build": "esbuild src/cli.ts --bundle --splitting --platform=node --format=esm --target=node23 --packages=external --outdir=dist --entry-names=codi --chunk-names=chunks/[name]-[hash] --log-level=warning",
+    "build": "esbuild src/cli.ts --bundle --splitting --platform=node --format=esm --target=node23 --external:chalk --external:ink --external:react --external:unitas --outdir=dist --entry-names=codi --chunk-names=chunks/[name]-[hash] --log-level=warning",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
     "test": "node --import tsx --test 'test/**/*.test.ts' 'test/**/*.test.tsx'",
@@ -43,6 +43,7 @@
     "@types/react": "^19.3.0",
     "esbuild": "^0.28.2",
     "ink-testing-library": "^4.0.0",
+    "kysely": "^0.29.10",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
     "tsx": "^4.23.15",
