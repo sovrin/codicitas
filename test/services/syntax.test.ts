@@ -206,6 +206,32 @@ describe('splitDue', () => {
     });
 });
 
+describe('+length', () => {
+    it('reads minutes, hours, or both, in any order with the other prefixes', () => {
+        assert.equal(splitPrefixes('+22m huddle').minutes, 22);
+        assert.equal(splitPrefixes('+1h planning').minutes, 60);
+        assert.equal(splitPrefixes('+1H30M pairing').minutes, 90);
+        assert.deepEqual(splitPrefixes('+22m /meet @14:30 huddle with @anna'), {
+            tag: 'meet',
+            time: '14:30',
+            minutes: 22,
+            text: 'huddle with @anna',
+        });
+    });
+
+    it('leaves what names no length as text', () => {
+        for (const text of ['+1 on that', '+ 22m', '+22min', '+hm', '+', '+1000m x', 'x +22m']) {
+            assert.deepEqual(splitPrefixes(text), {tag: undefined, time: undefined, text});
+        }
+    });
+
+    it('keeps 0, so an edit can take a length away', () => {
+        assert.deepEqual(prepare('+0m huddle', 'note'), {tag: 'note', text: 'huddle', minutes: 0});
+        assert.equal('minutes' in prepare('huddle', 'note'), false);
+        assert.equal(prepare('/meet +22m', 'note'), undefined);
+    });
+});
+
 describe('resolveDue', () => {
     it('takes a weekday by its name or the start of it, next week on the day itself', () => {
         assert.equal(resolveDue('fri', TODAY), '2026-09-25');

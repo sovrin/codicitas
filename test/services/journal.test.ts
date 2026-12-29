@@ -9,6 +9,7 @@ import {
     markOf,
     rank,
     reducer,
+    spanOf,
     type State,
     stepDay,
     toggle,
@@ -279,5 +280,13 @@ describe('due dates', () => {
             due(reducer(reducer(later, {type: 'due.clear'}), {type: 'due.step', delta: 1})),
             '2026-09-25',
         );
+    });
+});
+
+describe('spanOf', () => {
+    it('says how long it took, only when it took any time', () => {
+        assert.equal(spanOf({minutes: 95}), '1h 35m · ');
+        assert.equal(spanOf({minutes: 0}), '');
+        assert.equal(spanOf({}), '');
     });
 });

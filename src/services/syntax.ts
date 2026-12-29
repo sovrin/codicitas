@@ -169,6 +169,17 @@ const PRIORITY = right(
         ),
     ),
 );
+// hours, minutes or both; a number without a unit is too easily something
+// else, +1 among them, and stays text
+const LENGTH = right(
+    char('+'),
+    term(
+        map(
+            groups(/(?=\d)(?:(\d{1,3})h)?(?:(\d{1,3})m)?(?=\s|$)/i),
+            ([hours, minutes]) => Number(hours ?? 0) * 60 + Number(minutes ?? 0),
+        ),
+    ),
+);
 const due = (today: string) =>
     right(char('>'), term(refine(regex(/\S+/), (word) => resolveDue(word, today))));
 
@@ -237,18 +248,34 @@ export const splitDue = (text: string, today: string = toKey()): {due?: string; 
     return found ? {due: found, text: after} : {text};
 };
 
-type Prefixes = {tag?: Tag; time?: string; priority?: Priority; due?: string; text: string};
+type Prefixes = {
+    tag?: Tag;
+    time?: string;
+    priority?: Priority;
+    due?: string;
+    /**
+     * 0 when written as +0m, which takes a length away when editing.
+     */
+    minutes?: number;
+    text: string;
+};
 
 /**
- * A /tag, an @time, a !priority and a >due date at the start, in any order,
- * each at most once, so a second /todo is where the text begins.
+ * A /tag, an @time, a !priority, a >due date and a +length at the start, in
+ * any order, each at most once, so a second /todo is where the text begins.
  *
  * @param text
  * @param today what a due date is counted from
  */
 export const splitPrefixes = (text: string, today: string = toKey()): Prefixes => {
-    const [{tag, time, priority, due: found}, after] = split(
-        optionalPermutation({tag: TAG, time: TIME, priority: PRIORITY, due: due(today)}),
+    const [{tag, time, priority, due: found, minutes}, after] = split(
+        optionalPermutation({
+            tag: TAG,
+            time: TIME,
+            priority: PRIORITY,
+            due: due(today),
+            minutes: LENGTH,
+        }),
         text,
     );
 
@@ -257,6 +284,7 @@ export const splitPrefixes = (text: string, today: string = toKey()): Prefixes =
         time: time ?? undefined,
         ...(priority ? {priority} : {}),
         ...(found ? {due: found} : {}),
+        ...(minutes !== null ? {minutes} : {}),
         text: after,
     };
 };
@@ -264,8 +292,8 @@ export const splitPrefixes = (text: string, today: string = toKey()): Prefixes =
 const FILTERS = optionalPermutation({tag: TAG, priority: PRIORITY});
 
 /**
- * The /tag and !priority a search starts with, in either order. A time or a
- * due date narrows no search, so there they are words to look for.
+ * The /tag and !priority a search starts with, in either order. A time, a due
+ * date or a length narrows no search, so there they are words to look for.
  *
  * @param text
  */
@@ -288,12 +316,13 @@ export const prepare = (
     buffer: string,
     fallback: Tag,
     today: string = toKey(),
-): {tag: Tag; text: string; time?: string; priority?: Priority; due?: string} | undefined => {
+): (Prefixes & {tag: Tag}) | undefined => {
     const {
         tag = fallback,
         time,
         priority,
         due: found,
+        minutes,
         text,
     } = splitPrefixes(buffer.replace(/^\s*\n/, '').trimEnd(), today);
 
@@ -307,5 +336,6 @@ export const prepare = (
         ...(time ? {time} : {}),
         ...(priority ? {priority} : {}),
         ...(found ? {due: found} : {}),
+        ...(minutes !== undefined ? {minutes} : {}),
     };
 };

@@ -330,6 +330,28 @@ describe('store', () => {
         assert.equal(get(id).due, '2026-05-09');
     });
 
+    it('keeps a length only where one was given, and takes it away with 0', () => {
+        const id = add('2026-05-01', {time: '14:30', tag: 'meet', text: 'huddle', minutes: 22});
+
+        assert.equal(get(id).minutes, 22);
+
+        update(id, {tag: 'meet', text: 'huddle, reworded'});
+        assert.equal(get(id).minutes, 22);
+        update(id, {tag: 'meet', text: 'huddle, reworded', minutes: 0});
+        assert.equal('minutes' in get(id), false);
+        update(id, {tag: 'meet', text: 'huddle, reworded', minutes: 45});
+
+        const row = get(id);
+
+        remove(id);
+        restore(row);
+        assert.equal(get(id).minutes, 45);
+        assert.equal(
+            'minutes' in get(add('2026-05-01', {time: '15:00', tag: 'note', text: 'x'})),
+            false,
+        );
+    });
+
     it('keeps settings as JSON, overwriting on change', () => {
         saveSetting('gap', 45);
         saveSetting('quiet', false);
@@ -486,7 +508,7 @@ describe('store', () => {
     it('records how far the schema has migrated', () => {
         const db = new DatabaseSync(path(), {readOnly: true});
 
-        assert.deepEqual({...db.prepare('PRAGMA user_version').get()}, {user_version: 15});
+        assert.deepEqual({...db.prepare('PRAGMA user_version').get()}, {user_version: 16});
         db.close();
     });
 

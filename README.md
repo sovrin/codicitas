@@ -52,13 +52,14 @@ Press <kbd>i</kbd> and write where the day has got to. <kbd>enter</kbd> saves.
 /todo !h >fri @10:30 review api#1502 with @mira
 ```
 
-| Part       | What it does                                                                                                           |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `/todo`    | the tag: `/todo` `/done` `/blocked` `/til` `/meet` `/note`, or any start of one that is unambiguous, like `/d` or `/b` |
-| `!h`       | a todo's priority: `!c` `!h` `!m` `!l`, for critical, high, mid and low. A todo without one is mid                     |
-| `>fri`     | when a todo is due: `>fri` or `>f` for the coming Friday, `>tod` `>tom`, `>3d` `>2w`, `>2oct` or `>2026-10-02`         |
-| `@10:30`   | when it happened, for writing it down after the fact: `@22:30`, `@10:30pm` and `@9am` work too                         |
-| `api#1502` | a reference. `#topics`, `#412`, `PROJ-123`, pull requests like `legacy#12` and `@colleagues` are underlined            |
+| Part       | What it does                                                                                                               |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `/todo`    | the tag: `/todo` `/done` `/blocked` `/til` `/meet` `/note`, or any start of one that is unambiguous, like `/d` or `/b`     |
+| `!h`       | a todo's priority: `!c` `!h` `!m` `!l`, for critical, high, mid and low. A todo without one is mid                         |
+| `>fri`     | when a todo is due: `>fri` or `>f` for the coming Friday, `>tod` `>tom`, `>3d` `>2w`, `>2oct` or `>2026-10-02`             |
+| `@10:30`   | when it happened, for writing it down after the fact: `@22:30`, `@10:30pm` and `@9am` work too                             |
+| `+22m`     | how long it took, like a call: `+1h` and `+1h30m` work too, drawn dimmed before the text. `+0m` takes it away when editing |
+| `api#1502` | a reference. `#topics`, `#412`, `PROJ-123`, pull requests like `legacy#12` and `@colleagues` are underlined                |
 
 The parts go at the start, in any order, each at most once; from the first word that is none of them on, the rest is text, so `ship >fri` stays as written. Entries are sorted by time, so one written down late still lands where it happened. Colour only appears where something needs you: yellow for open todos and now, red for what's blocking you, green for what's done. Critical todos show `!!`, high ones `!`, and low ones a grey circle.
 

@@ -15,7 +15,7 @@ export const USAGE = `usage: codi [command]
 
   codi                     open the journal
   codi add <text>          add an entry to today; /todo tags it, @10:30 or @10:30pm dates it,
-                           >fri makes a todo due by Friday
+                           >fri makes a todo due by Friday, +22m says how long it took
   codi add /done -         read the text from stdin
   codi --help, -h          show this
   codi --version, -v       show the version`;

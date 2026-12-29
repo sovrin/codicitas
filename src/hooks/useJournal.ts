@@ -352,6 +352,7 @@ const useJournal = (today: string = toKey()) => {
                         ...change.before,
                         priority: change.before.priority ?? null,
                         due: change.before.due ?? null,
+                        minutes: change.before.minutes ?? null,
                     });
 
                     return [

@@ -40,7 +40,7 @@ services. `#/` is the alias for `src/`.
 
 ## Rules that are easy to break
 
-- **The entry syntax** is `/tag !priority >due @time`, in any order, each at most once, at the start;
+- **The entry syntax** is `/tag !priority >due @time +length`, in any order, each at most once, at the start;
   from the first word that is none of them on, the rest is text. It lives in `services/syntax.ts` as
   named unitas parsers (`splitPrefixes`, `splitFilters` for search, `prepare`, `resolveDue` for due
   words); the date math behind due words is in `utils/time.ts`. Change the parser and the README

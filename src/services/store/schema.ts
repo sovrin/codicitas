@@ -20,6 +20,7 @@ export type Schema = {
         text: string;
         priority: number | null;
         due: string | null;
+        minutes: number | null;
         created_at: string;
         updated_at: string;
     };

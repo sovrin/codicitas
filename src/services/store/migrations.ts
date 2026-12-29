@@ -130,6 +130,8 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
         time TEXT NOT NULL
     );
     CREATE INDEX automatic_work ON automatic (day, work);`,
+    // how long an entry took, like a call, in minutes
+    'ALTER TABLE entries ADD COLUMN minutes INTEGER;',
 ];
 
 export const migrate = (db: DatabaseSync): void => {
