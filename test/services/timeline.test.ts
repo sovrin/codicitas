@@ -44,6 +44,38 @@ describe('layout', () => {
         ]);
     });
 
+    it('shows how long an entry took, and counts the break after it from its end', () => {
+        const entries: Entry[] = [
+            {id: 1, time: '09:05', tag: 'meet', text: 'huddle', minutes: 50},
+            {id: 2, time: '10:30', tag: 'done', text: 'fixed it'},
+        ];
+
+        assert.deepEqual(layout({entries, width: 80, now: '11:30'}).map(describeRow), [
+            '09:05 meet 50m · huddle',
+            'gap',
+            'gap 35m',
+            'gap',
+            '10:30 done fixed it',
+            'gap',
+            'gap 1h quiet',
+            'gap',
+            'now 11:30',
+        ]);
+    });
+
+    it('draws no break after an entry that took until the next one began', () => {
+        const entries: Entry[] = [
+            {id: 1, time: '09:00', tag: 'meet', text: 'planning', minutes: 120},
+            {id: 2, time: '10:00', tag: 'note', text: 'during planning'},
+            {id: 3, time: '11:10', tag: 'done', text: 'after'},
+        ];
+
+        assert.equal(
+            layout({entries, width: 80, gap: 30}).filter(({kind}) => kind === 'gap').length,
+            0,
+        );
+    });
+
     it('wraps an entry under its own text', () => {
         const rows = layout({entries: [ENTRIES[1]], width: 20}).map(describeRow);
 

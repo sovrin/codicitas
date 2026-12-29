@@ -132,7 +132,7 @@ const Timeline = ({
                     case 'entry': {
                         const isSelected = isSelecting && row.index === index;
                         const {italic} = TAG_STYLE[row.tag];
-                        const lead = row.mark.length + leadOf(row.due).length;
+                        const lead = row.mark.length + leadOf(row.due).length + row.span.length;
 
                         return (
                             <Box key={key}>
@@ -148,7 +148,12 @@ const Timeline = ({
                                     )}{' '}
                                 </Text>
                                 <Text wrap="truncate-end" bold={isSelected} italic={italic}>
-                                    <Lead mark={row.mark} due={row.due} priority={row.priority} />
+                                    <Lead
+                                        mark={row.mark}
+                                        due={row.due}
+                                        priority={row.priority}
+                                        span={row.span}
+                                    />
                                     {row.text.slice(lead) ? (
                                         <Refs
                                             text={row.text.slice(lead)}

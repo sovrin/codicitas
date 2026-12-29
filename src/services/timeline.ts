@@ -1,6 +1,6 @@
 import {type Due, dueOf, leadOf} from './due';
 import {type Draft, locate, wrap} from './editor';
-import {type Entry, markOf, type Priority, type Tag} from './journal';
+import {type Entry, markOf, type Priority, spanOf, type Tag} from './journal';
 import type {Range} from './references';
 import {annotate, clip, type Known} from './titles';
 import {toDuration, toMinutes} from '#/utils';
@@ -29,6 +29,11 @@ export type Row =
            * and part of the text after it.
            */
           due?: Due;
+          /**
+           * How long it took, drawn after the due date on its first row, and
+           * part of the text after it: "22m · ".
+           */
+          span: string;
           /**
            * Where the row shows a reference's title, or code, counted from the
            * row's start.
@@ -91,12 +96,18 @@ type Options = {
     today?: string;
 };
 
-const gapRows = (threshold: number, from: string | undefined, to: string, suffix = ''): Row[] => {
+/**
+ * @param threshold
+ * @param from minutes since midnight the day had got to
+ * @param to
+ * @param suffix
+ */
+const gapRows = (threshold: number, from: number | undefined, to: string, suffix = ''): Row[] => {
     if (from === undefined || threshold === 0) {
         return [];
     }
 
-    const minutes = toMinutes(to) - toMinutes(from);
+    const minutes = toMinutes(to) - from;
 
     // an entry dated earlier than the one before it was written after the
     // fact; there is no stretch of time between them to show
@@ -138,9 +149,11 @@ export const layout = ({
     today,
 }: Options): Row[] => {
     const rows: Row[] = [];
-    const gap = (from: string | undefined, to: string, suffix?: string) =>
+    const gap = (from: number | undefined, to: string, suffix?: string) =>
         gapRows(threshold, from, to, suffix);
-    let previous: string | undefined;
+    // where the day has got to: the end of an entry that took a while, so the
+    // break after a call is counted from when it ended
+    let previous: number | undefined;
 
     entries.forEach((entry, index) => {
         rows.push(...gap(previous, entry.time));
@@ -150,7 +163,8 @@ export const layout = ({
         } else {
             const mark = markOf(entry);
             const due = dueOf(entry, today);
-            const {text, ranges} = annotate(mark + leadOf(due) + entry.text, titles);
+            const span = spanOf(entry);
+            const {text, ranges} = annotate(mark + leadOf(due) + span + entry.text, titles);
 
             rows.push(
                 ...wrap(text, width).map((segment, at): Row => ({
@@ -162,19 +176,20 @@ export const layout = ({
                     isFirst: at === 0,
                     mark: at === 0 ? mark : '',
                     ...(at === 0 && due ? {due} : {}),
+                    span: at === 0 ? span : '',
                     ranges: clip(ranges, segment.start, segment.end),
                     ...(entry.priority ? {priority: entry.priority} : {}),
                 })),
             );
         }
 
-        previous = entry.time;
+        previous = Math.max(previous ?? 0, toMinutes(entry.time) + (entry.minutes ?? 0));
     });
 
     // a new entry is written where the day has got to, taking the place of
     // the now row
     if (composing && composing.index === undefined) {
-        const time = composing.time ?? now ?? previous ?? '00:00';
+        const time = composing.time ?? now ?? entries.at(-1)?.time ?? '00:00';
 
         rows.push(...(now ? gap(previous, now) : []), ...draftRows(composing, time, width));
 

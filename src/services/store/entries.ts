@@ -7,11 +7,11 @@ import {index} from './mentions';
 import {all, first, NOW, queries, run} from './query';
 import type {Schema} from './schema';
 
-const COLUMNS = ['id', 'time', 'tag', 'text', 'priority', 'due'] as const;
+const COLUMNS = ['id', 'time', 'tag', 'text', 'priority', 'due', 'minutes'] as const;
 
 type Row = Pick<Schema['entries'], (typeof COLUMNS)[number]>;
 
-const toEntry = ({id, time, tag, text, priority, due}: Row): Entry => ({
+const toEntry = ({id, time, tag, text, priority, due, minutes}: Row): Entry => ({
     id,
     time,
     tag: TAGS.includes(tag as Tag) ? (tag as Tag) : 'note',
@@ -20,6 +20,7 @@ const toEntry = ({id, time, tag, text, priority, due}: Row): Entry => ({
         ? {priority: priority as Priority}
         : {}),
     ...(due ? {due} : {}),
+    ...(minutes ? {minutes} : {}),
 });
 
 /**
@@ -167,6 +168,7 @@ export const restore = ({
     text,
     priority = null,
     due = null,
+    minutes = null,
     createdAt,
     updatedAt,
 }: Stored): void =>
@@ -180,6 +182,7 @@ export const restore = ({
                 text,
                 priority,
                 due,
+                minutes,
                 created_at: createdAt,
                 updated_at: updatedAt,
             }),
@@ -195,7 +198,7 @@ export const restore = ({
  */
 export const add = (
     day: string,
-    {time, tag, text, priority = null, due = null}: Omit<Entry, 'id'>,
+    {time, tag, text, priority = null, due = null, minutes}: Omit<Entry, 'id'>,
 ): number =>
     atomically(() => {
         const {lastInsertRowid} = run(
@@ -208,6 +211,7 @@ export const add = (
                 text,
                 priority,
                 due,
+                minutes: minutes || null,
                 created_at: NOW,
                 updated_at: NOW,
             }),
@@ -229,22 +233,34 @@ type Change = Pick<Entry, 'tag' | 'text'> & {
      * Left alone when missing; null takes it away.
      */
     due?: string | null;
+    /**
+     * Left alone when missing; null or 0 takes it away.
+     */
+    minutes?: number | null;
 };
 
 /**
- * Changes an entry's tag and text, and its time, priority and due date when
- * given.
+ * Changes an entry's tag and text, and its time, priority, due date and length
+ * when given.
  *
  * @param id
  * @param change
  */
-export const update = (id: number, {tag, text, time, priority, due}: Change): void =>
+export const update = (id: number, {tag, text, time, priority, due, minutes}: Change): void =>
     atomically(() => {
         // what is undefined is left out of the statement, and so left alone
         run(
             queries
                 .updateTable('entries')
-                .set({tag, text, time, priority, due, updated_at: NOW})
+                .set({
+                    tag,
+                    text,
+                    time,
+                    priority,
+                    due,
+                    minutes: minutes === 0 ? null : minutes,
+                    updated_at: NOW,
+                })
                 .where('id', '=', id),
         );
 

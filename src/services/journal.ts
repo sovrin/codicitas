@@ -1,5 +1,5 @@
 import {type Draft, draft} from './editor';
-import {shiftDay} from '#/utils';
+import {shiftDay, toDuration} from '#/utils';
 
 export type Tag = 'note' | 'done' | 'todo' | 'blocked' | 'til' | 'meet';
 
@@ -43,6 +43,10 @@ export type Entry = {
      * YYYY-MM-DD, the day a todo is due by. Only set when chosen.
      */
     due?: string;
+    /**
+     * How long it took, for a meeting or a call. Only set when given.
+     */
+    minutes?: number;
 };
 
 export type View = 'journal' | 'standup' | 'search' | 'open' | 'keys' | 'settings' | 'modules';
@@ -406,6 +410,14 @@ export const markOf = ({tag, priority = MID}: Pick<Entry, 'tag' | 'priority'>): 
 
     return priority === 4 ? '!! ' : priority === 3 ? '! ' : '';
 };
+
+/**
+ * What goes in front of an entry's text for how long it took: "22m · ".
+ *
+ * @param entry
+ */
+export const spanOf = ({minutes}: Pick<Entry, 'minutes'>): string =>
+    minutes ? `${toDuration(minutes)} · ` : '';
 
 /**
  *

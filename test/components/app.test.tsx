@@ -657,6 +657,25 @@ describe('App', () => {
         );
     });
 
+    it('shows how long an entry took, and changes it back with undo', async () => {
+        store.add(TODAY, {time: '09:10', tag: 'meet', text: 'huddle'});
+
+        const {stdin, lastFrame} = render(<App today={TODAY} />);
+
+        await type(stdin, 'e', '\u0001', '+22m ', '\r');
+        assert.match(plain(lastFrame()), /09:10 \S 22m · huddle/);
+
+        await type(stdin, 'u');
+        assert.match(plain(lastFrame()), /09:10 \S huddle/);
+
+        await type(stdin, 'e', '\u0001', '+22m ', '\r');
+        await type(stdin, 'e', '\u0001', '+0m ', '\r');
+        assert.match(plain(lastFrame()), /09:10 \S huddle/);
+
+        await type(stdin, 'u');
+        assert.match(plain(lastFrame()), /09:10 \S 22m · huddle/);
+    });
+
     it('moves an entry to another day and back with undo', async () => {
         store.add(TODAY, {time: '09:00', tag: 'done', text: 'shipped yesterday really'});
 

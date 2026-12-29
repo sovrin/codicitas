@@ -46,6 +46,7 @@ const GROUPS: [string, [string, string][]][] = [
             ['@10:30  @9:05pm', 'set when it happened, on either clock'],
             ['!c  !h  !m  !l', 'critical, high, mid or low priority'],
             ['>fri  >tom  >3d  >2oct', 'due by a day, in days or weeks, or on a date'],
+            ['+22m  +1h  +1h30m', 'how long it took, like a call'],
             ['ctrl+t', 'next tag'],
             ['tab  →', 'complete the @colleague or #topic being typed'],
             ['ctrl+n  ctrl+p', 'choose another completion'],
